@@ -246,6 +246,36 @@ input[type=range] { width: 100%; height: var(--btn); margin: 0; accent-color: va
 
 button, select, input { touch-action: manipulation; }
 
+/* ---------- chemistry add-on ---------- */
+.label.tiny, .tiny { font-size: 0.85em; color: var(--muted); }
+#stampGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
+.stampBtn {
+  height: 44px; padding: 2px;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: var(--ui); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.stampBtn:hover { background: var(--ui2); }
+.stampBtn.on { border-color: var(--accent); background: var(--accent-bg); }
+.stampBtn canvas { width: 36px; height: 36px; display: block; pointer-events: none; }
+#stampPanel[hidden], #formulaRow[hidden], #formulaPreview[hidden] { display: none; }
+#cube #stampPanel[hidden] { display: flex; }   /* always shown in the cube's Lab tab */
+#stampPanel { display: flex; flex-direction: column; gap: 6px; }
+#cube .stampBtn { height: 52px; }
+#cube .stampBtn canvas { width: 42px; height: 42px; }
+#formulaPreview {
+  position: absolute;
+  z-index: 3;
+  padding: 3px 8px;
+  background: rgba(255,255,255,0.95);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font: 15px "Segoe UI", system-ui, sans-serif;
+  white-space: pre;
+  pointer-events: none;
+}
+
 /* ---------- TV / touch mode: everything lives in one draggable cube ---------- */
 body.tv { grid-template-rows: 1fr; }
 body.tv #topbar, body.tv #hint { display: none; }

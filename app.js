@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -11,6 +11,7 @@ const FONT = '"Segoe UI", system-ui, -apple-system, Arial, sans-serif';
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+const Chem = window.BoardChem;
 const LONG_PRESS_MS = 550;
 const PALM_AREA = 60 * 60;   // touch contact bigger than this (px²) is treated as a palm
 
@@ -26,19 +27,22 @@ const PALETTES = {
 const MY_COLORS = 'My colors';
 const BG_PRESETS = ['#ffffff', '#f7f5ef', '#fff8c6', '#e8f0fe', '#e9ecef', '#1e1e1e', '#263238', '#2d4a3a', '#1d2b4a', '#3b2f2f'];
 const TOOL_KEYS = { v: 'select', 1: 'select', h: 'hand', p: 'pen', 2: 'pen', e: 'eraser', 3: 'eraser', l: 'line', 4: 'line',
-  5: 'arrow', 6: 'rect', b: 'rect', 7: 'ellipse', o: 'ellipse', t: 'text', 8: 'text' };
+  5: 'arrow', 6: 'rect', b: 'rect', 7: 'ellipse', o: 'ellipse', t: 'text', 8: 'text', k: 'stamp', 9: 'stamp' };
+const BOXY = new Set(['rect', 'ellipse', 'stamp']);   // objects stored as a box (x1,y1,x2,y2) + rotation
 
 // ---------------------------------------------------------------- prefs
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('board_prefs') || '{}') || {}; } catch { return {}; } })();
 let paletteName = PALETTES[prefs.palette] || prefs.palette === MY_COLORS ? prefs.palette : 'Default';
 let customColors = Array.isArray(prefs.custom) ? prefs.custom.filter(c => /^#[0-9a-f]{6}$/i.test(c)) : [];
 let color = /^#[0-9a-f]{6}$/i.test(prefs.color || '') ? prefs.color : '#1e1e1e';
-const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32 }, prefs.toolSize || {});
+const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32, stamp: 2.5 }, prefs.toolSize || {});
 let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'none';
+let formulaOn = prefs.formula !== false;   // Formula text on by default
+let stampKind = Chem.STAMPS[prefs.stampKind] ? prefs.stampKind : 'beaker';
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
+      formula: formulaOn, stampKind, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -62,7 +66,7 @@ let hoverId = null;
 let longPress = null;
 let suppressMenu = false;
 let cubePos = prefs.cube && isFinite(prefs.cube.x) ? { x: +prefs.cube.x, y: +prefs.cube.y } : { x: 12, y: 12 };
-let cubeTab = ['tools', 'color', 'page', 'file'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
+let cubeTab = ['tools', 'color', 'lab', 'page', 'file'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
 let cubeSize = prefs.cubeSize && isFinite(prefs.cubeSize.w) ? { w: +prefs.cubeSize.w, h: isFinite(prefs.cubeSize.h) ? +prefs.cubeSize.h : 0 } : null;
 let cubePinned = prefs.cubePinned === true;
 let tvMode = false;         // TV / touch mode: UI in the floating cube, finger-sized hit areas
@@ -113,10 +117,10 @@ function distSeg(px, py, ax, ay, bx, by) {
 }
 const textCache = new Map();
 function textMetrics(o) {
-  const key = o.size + '|' + o.text;
+  const key = o.size + '|' + (o.chem ? 'f|' : 'p|') + o.text;
   let m = textCache.get(key);
   if (!m) {
-    const lines = o.text.split('\n');
+    const lines = (o.chem ? Chem.formatChem(o.text) : o.text).split('\n');
     mctx.font = `${o.size}px ${FONT}`;
     let w = 0;
     for (const l of lines) w = Math.max(w, mctx.measureText(l).width);
@@ -167,10 +171,11 @@ function hitObj(o, x, y, tol) {
       const m = textMetrics(o), [lx, ly] = o.rot ? rotPt(x, y, o.x, o.y, -o.rot) : [x, y];
       return lx >= o.x - tol && lx <= o.x + m.w + tol && ly >= o.y - tol && ly <= o.y + m.h + tol;
     }
-    case 'rect': case 'ellipse': {
+    case 'rect': case 'ellipse': case 'stamp': {
       const b = boxOf(o), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
       const [lx, ly] = o.rot ? rotPt(x, y, cx, cy, -o.rot) : [x, y];
-      const filled = o.fill && o.fill !== 'none', r = tol + o.size / 2;
+      const filled = o.type === 'stamp' || (o.fill && o.fill !== 'none'), r = tol + o.size / 2;   // a stamp counts as solid
+      if (o.type === 'stamp') return lx >= b.x - r && lx <= b.x + b.w + r && ly >= b.y - r && ly <= b.y + b.h + r;
       if (o.type === 'rect') {
         const ox = Math.max(b.x - lx, 0, lx - b.x - b.w), oy = Math.max(b.y - ly, 0, ly - b.y - b.h);
         const out = Math.hypot(ox, oy);
@@ -236,7 +241,7 @@ function rotateObj(o, cx, cy, a) {
   }
 }
 // originals for transforms that are recomputed every move (and can be cancelled)
-function captureOrigs(list) { return list.map(o => { if (o.type === 'rect' || o.type === 'ellipse' || o.type === 'text') o.rot = o.rot || 0; return [o, clone(o)]; }); }
+function captureOrigs(list) { return list.map(o => { if (BOXY.has(o.type) || o.type === 'text') o.rot = o.rot || 0; return [o, clone(o)]; }); }
 function resetOrigs(origs) { for (const [o, c] of origs) Object.assign(o, clone(c)); }
 
 // ---------------------------------------------------------------- view
@@ -335,6 +340,9 @@ function drawObj(c, o) {
       m.lines.forEach((l, i) => c.fillText(l, 0, i * o.size * 1.25 + o.size * 0.1));
       break;
     }
+    case 'stamp':
+      Chem.drawStamp(c, o);
+      break;
   }
   c.restore();
 }
@@ -483,6 +491,14 @@ function placeTextEditor() {
   const m = textMetrics({ size: o.size, text: ta.value || ' ' });
   ta.style.width = (m.w * v.z + fs) + 'px';
   ta.style.height = (m.h * v.z + fs * 0.4) + 'px';
+  // live preview of how Formula text will look on the board
+  const pv = $('#formulaPreview'), shown = o.chem ? Chem.formatChem(ta.value) : '';
+  pv.hidden = !(o.chem && shown && shown !== ta.value) || !!o.rot;
+  if (!pv.hidden) {
+    pv.textContent = shown;
+    pv.style.left = sx + 'px';
+    pv.style.top = (sy + m.h * v.z + fs * 0.4 + 6) + 'px';
+  }
 }
 function startTextEdit(o, isNew) {
   editingObj = o; editingIsNew = isNew;
@@ -495,7 +511,7 @@ function startTextEdit(o, isNew) {
 function finishTextEdit() {
   if (!editingObj) return;
   const o = editingObj, txt = ta.value.replace(/\s+$/, '');
-  editingObj = null; ta.hidden = true; ta.blur();
+  editingObj = null; ta.hidden = true; ta.blur(); $('#formulaPreview').hidden = true;
   if (editingIsNew) { if (txt) { pushUndo(); o.text = txt; page().objects.push(o); } }
   else if (txt !== o.text) {
     pushUndo();
@@ -587,10 +603,17 @@ canvas.addEventListener('pointerdown', e => {
       if (tool === 'rect' || tool === 'ellipse') { drawing.fill = fillMode; drawing.rot = 0; }
       drag = { mode: 'shape', sx, sy };
       break;
+    case 'stamp': {
+      const S = Chem.STAMPS[stampKind], z = page().view.z;
+      drawing = { id: uid(), type: 'stamp', kind: stampKind, x1: wx, y1: wy, x2: wx, y2: wy, rot: 0,
+        color, size: toolSize.stamp, fill: fillMode, liquid: color };
+      drag = { mode: 'stamp', sx, sy, wx, wy, dw: S.w / z, dh: S.h / z };
+      break;
+    }
     case 'text': {
       const hit = topHit(wx, wy);
       if (hit && hit.type === 'text') startTextEdit(hit, false);
-      else startTextEdit({ id: uid(), type: 'text', x: wx, y: wy - toolSize.text * 0.6, text: '', color, size: toolSize.text, rot: 0 }, true);
+      else startTextEdit({ id: uid(), type: 'text', x: wx, y: wy - toolSize.text * 0.6, text: '', color, size: toolSize.text, rot: 0, chem: formulaOn }, true);
       break;
     }
     case 'select': {
@@ -702,6 +725,14 @@ canvas.addEventListener('pointermove', e => {
       drag.origs.forEach(([o]) => rotateObj(o, drag.cx, drag.cy, a));
       requestRender(); break;
     }
+    case 'stamp': {
+      // drag sets the size, keeping the stamp's shape; it grows away from where you started
+      const dx = mouse.wx - drag.wx, dy = mouse.wy - drag.wy;
+      const s = Math.max(Math.abs(dx) / drag.dw, Math.abs(dy) / drag.dh, 0.05);
+      drawing.x2 = drag.wx + Math.sign(dx || 1) * drag.dw * s;
+      drawing.y2 = drag.wy + Math.sign(dy || 1) * drag.dh * s;
+      requestRender(); break;
+    }
     case 'box':
       if (!drag.started && Math.hypot(sx - drag.sx, sy - drag.sy) >= slop()) { drag.started = true; cancelLongPress(); }
       requestRender(); break;
@@ -741,6 +772,14 @@ function endPointer(e) {
     }
     case 'move': case 'hscale': case 'hrotate':
       if (d.pushed) touch(); break;
+    case 'stamp': {
+      const o = drawing; drawing = null;
+      if (e.type !== 'pointerup') break;
+      if (Math.hypot(mouse.sx - d.sx, mouse.sy - d.sy) <= slop()) setBox(o, d.wx, d.wy, d.dw / 2, d.dh / 2);   // tap: normal size, centred
+      else { const b = boxOf(o); setBox(o, b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2); }
+      pushUndo(); page().objects.push(o); touch();
+      break;
+    }
     case 'box': {
       if (!d.started) break;
       const [ax, ay] = toWorld(Math.min(d.sx, mouse.sx), Math.min(d.sy, mouse.sy));
@@ -854,15 +893,55 @@ function setTool(t) {
   if (t !== 'select' && selection.size) selection.clear();
   hoverId = null;
   selectionChanged();
-  $('#fillRow').style.display = (t === 'rect' || t === 'ellipse' || (t === 'select' && selectedObjs().some(o => o.type === 'rect' || o.type === 'ellipse'))) ? '' : 'none';
   updateCursor(); updateHint(); updateCubeFace();
+}
+// show only the side-panel parts that matter for the current tool / selection
+function updatePanels() {
+  const sel = tool === 'select' ? selectedObjs() : [];
+  const stampy = tool === 'stamp' || sel.some(o => o.type === 'stamp');
+  $('#fillRow').style.display = (BOXY.has(tool) || sel.some(o => BOXY.has(o.type))) ? '' : 'none';
+  $('#fillRow .label').textContent = stampy ? 'Liquid (in the current color)' : 'Fill';
+  const texts = sel.filter(o => o.type === 'text');
+  $('#formulaRow').hidden = !(tool === 'text' || texts.length);
+  const fOn = texts.length ? !!texts[0].chem : formulaOn;
+  $$('[data-formula]').forEach(b => b.classList.toggle('on', (b.dataset.formula === '1') === fOn));
+  $('#stampPanel').hidden = tool !== 'stamp';
 }
 function updateCursor() {
   canvas.style.cursor = drag && (drag.mode === 'pan') ? 'grabbing'
-    : { hand: 'grab', pen: 'crosshair', eraser: 'none', line: 'crosshair', arrow: 'crosshair', rect: 'crosshair', ellipse: 'crosshair', text: 'text', select: 'default' }[tool];
+    : { hand: 'grab', pen: 'crosshair', eraser: 'none', line: 'crosshair', arrow: 'crosshair', rect: 'crosshair', ellipse: 'crosshair', text: 'text', select: 'default', stamp: 'copy' }[tool];
+}
+function setFormula(on) {
+  const texts = tool === 'select' ? selectedObjs().filter(o => o.type === 'text') : [];
+  if (texts.length) { pushUndo(); texts.forEach(o => { o.chem = on; }); touch(); }
+  else { formulaOn = on; savePrefs(); }
+  if (editingObj) { editingObj.chem = on; formulaOn = on; savePrefs(); placeTextEditor(); }
+  updatePanels();
+}
+$$('[data-formula]').forEach(b => {
+  b.addEventListener('pointerdown', e => e.preventDefault());   // don't steal focus from the text box
+  b.addEventListener('click', () => setFormula(b.dataset.formula === '1'));
+});
+function setStampKind(k) {
+  stampKind = k; savePrefs();
+  $$('.stampBtn').forEach(b => b.classList.toggle('on', b.dataset.kind === k));
+}
+function buildStampGrid() {
+  const grid = $('#stampGrid'); grid.innerHTML = '';
+  for (const k of Chem.STAMP_ORDER) {
+    const S = Chem.STAMPS[k], b = document.createElement('button');
+    b.className = 'stampBtn'; b.dataset.kind = k; b.title = S.name;
+    const cv = document.createElement('canvas'); cv.width = 84; cv.height = 84;
+    const c = cv.getContext('2d'), s = 72 / Math.max(S.w, S.h), w = S.w * s, h = S.h * s;
+    Chem.drawStamp(c, { kind: k, x1: 42 - w / 2, y1: 42 - h / 2, x2: 42 + w / 2, y2: 42 + h / 2, color: '#343a40', size: 2.5, fill: 'light', liquid: '#4dabf7' });
+    b.append(cv);
+    b.addEventListener('click', () => { setStampKind(k); setTool('stamp'); if (tvMode) autoCloseCube(); });
+    grid.append(b);
+  }
+  setStampKind(stampKind);
 }
 function sizeKey() {
-  if (tool !== 'select') return tool === 'hand' ? 'pen' : tool;
+  if (tool !== 'select') return tool === 'hand' ? 'pen' : tool;   // stamp tool uses toolSize.stamp (line width)
   const s = selectedObjs();
   if (s.length && s.every(o => o.type === 'text')) return 'text';
   return 'pen';
@@ -874,7 +953,7 @@ function syncSizeUI() {
   $('#size').max = k === 'text' ? 200 : 100;
   $('#size').value = val; $('#sizeVal').textContent = val;
   $('#sizeName').textContent = k === 'text' ? 'Text size' : k === 'eraser' ? 'Eraser size' : 'Line width';
-  if (tool === 'select') $('#fillRow').style.display = sel.some(o => o.type === 'rect' || o.type === 'ellipse') ? '' : 'none';
+  updatePanels();
 }
 $('#size').addEventListener('input', e => {
   const v = +e.target.value; $('#sizeVal').textContent = v;
@@ -932,8 +1011,9 @@ function setFill(f) {
   fillMode = f; savePrefs();
   $$('[data-fill]').forEach(b => b.classList.toggle('on', b.dataset.fill === f));
   if (tool === 'select') {
-    const shapes = selectedObjs().filter(o => o.type === 'rect' || o.type === 'ellipse');
-    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; }); touch(); }
+    const shapes = selectedObjs().filter(o => BOXY.has(o.type));
+    // stamps: the liquid takes the current color, so pick a color then press Light/Solid to recolor it
+    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; if (o.type === 'stamp') o.liquid = color; }); touch(); }
   }
 }
 $$('[data-fill]').forEach(b => b.addEventListener('click', () => setFill(b.dataset.fill)));
@@ -1152,7 +1232,7 @@ $('#bigBtn').addEventListener('click', () => setTV(!tvMode));
 // ---------------------------------------------------------------- TV mode: the floating cube
 // The normal toolbar pieces are moved (not copied) into the cube's tabs, so every button keeps working.
 const cube = $('#cube'), cubeBtn = $('#cubeBtn'), cubePanel = $('#cubePanel');
-const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
+const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], lab: ['#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
 const moved = [];   // [element, oldParent, oldNextSibling] in move order
 function setTV(on) {
   finishInteractions(); hideMenus();
@@ -1316,7 +1396,8 @@ const TOOL_HINTS = {
   eraser: 'Drag over lines to erase them',
   line: 'Drag to draw a line (Shift = 45° steps)', arrow: 'Drag to draw an arrow (Shift = 45° steps)',
   rect: 'Drag to draw a rectangle (Shift = square)', ellipse: 'Drag to draw an ellipse (Shift = circle)',
-  text: 'Click to type · click outside or Esc to finish · click text to edit it',
+  text: 'Click to type · click outside or Esc to finish · click text to edit it · Formula: H2O → H₂O, Fe^3+ → Fe³⁺, -> → →, \\Delta → Δ',
+  stamp: 'Tap to place the lab stamp · drag to set its size · Fill Light/Solid adds liquid in the current color',
 };
 function updateHint() {
   let t;
@@ -1344,6 +1425,7 @@ new ResizeObserver(resize).observe(stage);
 resize();
 pages[0].view = { px: W / 2, py: H / 2, z: 1 };
 buildPalettes();
+buildStampGrid();
 setFill(fillMode);
 setTool('pen');
 // TV mode: remembered choice, otherwise on for touch-first screens

@@ -8,6 +8,9 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 - Per-page background color and pattern (none / dots / grid / lines)
 - Pages strip: add, duplicate, reorder, clear, delete
 - Save / open `.board` files (all pages in one file)
+- **Chemistry**: Formula text (`H2O` → H₂O, `Fe^3+` / `Fe3+` → Fe³⁺, `->` → →, `<=>` → ⇌, `x^2` → x², `\Delta` → Δ, `CuSO4.5H2O` → CuSO₄·5H₂O)
+  and Lab stamps (beaker, conical & round-bottom flask, test tube, measuring cylinder, funnel, Bunsen burner, burette,
+  thermometer, retort stand, tripod, petri dish). Fill Light/Solid pours liquid in the current color.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Color / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it

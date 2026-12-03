@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.2.0">
+<link rel="stylesheet" href="styles.css?v=1.3.0">
 </head>
 <body>
 <header id="topbar">
@@ -25,7 +25,8 @@
     <button class="tool" data-tool="arrow" title="Arrow (5)"><svg viewBox="0 0 24 24"><path d="M5 19L19 5 M10 5h9v9"/></svg></button>
     <button class="tool" data-tool="rect" title="Rectangle (6)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
     <button class="tool" data-tool="ellipse" title="Ellipse (7)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"/></svg></button>
-    <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
+    <button class="tool" data-tool="text" title="Text (T) — Formula mode turns H2O into H₂O"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
+    <button class="tool" data-tool="stamp" title="Lab stamps: beakers, flasks, burner... (K)"><svg viewBox="0 0 24 24"><path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/></svg></button>
   </div>
   <div class="group">
     <div class="group" id="histGroup">
@@ -40,6 +41,7 @@
 <main id="stage">
   <canvas id="canvas"></canvas>
   <textarea id="textEditor" spellcheck="false" hidden></textarea>
+  <div id="formulaPreview" hidden></div>
 
   <aside id="sidepanel">
     <select id="paletteSel" title="Color palette"></select>
@@ -57,6 +59,18 @@
         <button class="btn small" data-fill="light">Light</button>
         <button class="btn small" data-fill="solid">Solid</button>
       </div>
+    </div>
+    <div id="formulaRow">
+      <div class="label">Text style</div>
+      <div class="seg">
+        <button class="btn small" data-formula="0" title="Text exactly as typed">Plain</button>
+        <button class="btn small" data-formula="1" title="H2O → H₂O, Fe^3+ → Fe³⁺, -> → →, \Delta → Δ">Formula</button>
+      </div>
+      <div class="label tiny">H2O · Fe^3+ · x^2 · -&gt; · &lt;=&gt; · \Delta</div>
+    </div>
+    <div id="stampPanel">
+      <div class="label">Lab stamps <span class="tiny">tap one, then tap the board</span></div>
+      <div id="stampGrid"></div>
     </div>
   </aside>
 
@@ -81,13 +95,15 @@
     <div id="cubePanel" hidden>
       <div class="seg" id="cubeTabs">
         <button class="btn small" data-tab="tools">Tools</button>
-        <button class="btn small" data-tab="color">Color</button>
+        <button class="btn small" data-tab="color">Style</button>
+        <button class="btn small" data-tab="lab">Lab</button>
         <button class="btn small" data-tab="page">Pages</button>
         <button class="btn small" data-tab="file">File</button>
         <button class="btn small icon" id="cubePin" title="Keep open: the cube stays open while you draw"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4z M12 13v8"/></svg></button>
       </div>
       <div class="cubeTab" data-tab="tools"></div>
       <div class="cubeTab" data-tab="color"></div>
+      <div class="cubeTab" data-tab="lab"></div>
       <div class="cubeTab" data-tab="page"></div>
       <div class="cubeTab" data-tab="file"></div>
       <div id="cubeGrip" title="Drag to resize"></div>
@@ -118,6 +134,7 @@
 
 <div id="menu" class="menu" hidden></div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="app.js?v=1.2.0"></script>
+<script src="chem.js?v=1.3.0"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>
