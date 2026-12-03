@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Board</title>
+<link rel="stylesheet" href="styles.css?v=1.0.0">
+</head>
+<body>
+<header id="topbar">
+  <div class="group">
+    <span class="logo">Board</span>
+    <button class="btn" data-cmd="new" title="New board">New</button>
+    <button class="btn" data-cmd="open" title="Open a .board file (Ctrl+O)">Open</button>
+    <button class="btn" data-cmd="save" title="Save (Ctrl+S)">Save</button>
+    <button class="btn" data-cmd="saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
+    <span id="filename">Untitled</span>
+  </div>
+  <div class="group" id="tools">
+    <button class="tool" data-tool="select" title="Select / move (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></svg></button>
+    <button class="tool" data-tool="hand" title="Hand: drag to move the view (H, or middle mouse)"><svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 013 0V11m0-6.5a1.5 1.5 0 013 0V11m0-5a1.5 1.5 0 013 0v7c0 4-2.5 7-6.5 7S6 18 4.5 15.5L3 13a1.5 1.5 0 012.5-1.5L8 14"/></svg></button>
+    <button class="tool" data-tool="pen" title="Pen (P)"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z M14 6l4 4"/></svg></button>
+    <button class="tool" data-tool="eraser" title="Eraser: wipes whole lines (E)"><svg viewBox="0 0 24 24"><path d="M3 17l9-9 7 7-5 5H7z M8 20h13"/></svg></button>
+    <button class="tool" data-tool="line" title="Line (L)"><svg viewBox="0 0 24 24"><path d="M5 19L19 5"/></svg></button>
+    <button class="tool" data-tool="arrow" title="Arrow (5)"><svg viewBox="0 0 24 24"><path d="M5 19L19 5 M10 5h9v9"/></svg></button>
+    <button class="tool" data-tool="rect" title="Rectangle (6)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+    <button class="tool" data-tool="ellipse" title="Ellipse (7)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"/></svg></button>
+    <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
+  </div>
+  <div class="group">
+    <button class="btn icon" data-cmd="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button class="btn icon" data-cmd="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3"/></svg></button>
+    <button class="btn" id="bgBtn" title="Page background">Background <span class="sw" id="bgSwatch"></span></button>
+    <button class="btn" id="bigBtn" title="Big buttons for TV / touch screens">TV</button>
+  </div>
+</header>
+
+<main id="stage">
+  <canvas id="canvas"></canvas>
+  <textarea id="textEditor" spellcheck="false" hidden></textarea>
+
+  <aside id="sidepanel">
+    <select id="paletteSel" title="Color palette"></select>
+    <div id="swatches"></div>
+    <div class="row">
+      <label class="pick" title="Pick any color"><input type="color" id="colorPick"><span id="colorNow"></span></label>
+      <button class="btn small" id="addColor" title="Save this color to My colors">+ Save</button>
+    </div>
+    <div class="label"><span id="sizeName">Size</span> <b id="sizeVal">4</b></div>
+    <input type="range" id="size" min="1" max="100" value="4">
+    <div id="fillRow">
+      <div class="label">Fill</div>
+      <div class="seg">
+        <button class="btn small" data-fill="none">None</button>
+        <button class="btn small" data-fill="light">Light</button>
+        <button class="btn small" data-fill="solid">Solid</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="selbar" hidden>
+    <button class="btn" data-cmd="duplicate" title="Duplicate (Shift+D)">Duplicate</button>
+    <button class="btn" data-cmd="front" title="Bring to front">Front</button>
+    <button class="btn" data-cmd="back" title="Send to back">Back</button>
+    <button class="btn danger" data-cmd="delete" title="Delete (X / Del)">Delete</button>
+  </div>
+
+  <div id="hint"></div>
+  <div id="zoomBox">
+    <button class="btn icon" data-cmd="zoomout" title="Zoom out">&minus;</button>
+    <button class="btn" id="zoomVal" data-cmd="zoom100" title="Back to 100%">100%</button>
+    <button class="btn icon" data-cmd="zoomin" title="Zoom in">+</button>
+    <button class="btn" data-cmd="fit" title="Fit everything on screen (Home)">Fit</button>
+  </div>
+  <div id="toast"></div>
+</main>
+
+<footer id="pagebar">
+  <button class="btn icon" data-cmd="prevpage" title="Previous page (Page Up)">&lsaquo;</button>
+  <div id="pages"></div>
+  <button class="btn icon" data-cmd="nextpage" title="Next page (Page Down)">&rsaquo;</button>
+  <button class="btn" data-cmd="addpage" title="Add a page">+ Page</button>
+</footer>
+
+<div id="bgPop" class="popover" hidden>
+  <div class="label">Background color</div>
+  <div id="bgSwatches"></div>
+  <label class="pick wide"><input type="color" id="bgPick"><span id="bgNow"></span> Custom</label>
+  <div class="label">Pattern</div>
+  <div class="seg" id="patternRow">
+    <button class="btn small" data-pattern="none">None</button>
+    <button class="btn small" data-pattern="dots">Dots</button>
+    <button class="btn small" data-pattern="grid">Grid</button>
+    <button class="btn small" data-pattern="lines">Lines</button>
+  </div>
+  <button class="btn small wide" id="bgAll">Use on all pages</button>
+</div>
+
+<div id="menu" class="menu" hidden></div>
+<input type="file" id="fileInput" accept=".board,.json" hidden>
+<script src="app.js?v=1.0.0"></script>
+</body>
+</html>
