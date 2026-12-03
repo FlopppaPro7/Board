@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.0.0">
+<link rel="stylesheet" href="styles.css?v=1.1.0">
 </head>
 <body>
 <header id="topbar">
-  <div class="group">
+  <div class="group" id="fileGroup">
     <span class="logo">Board</span>
     <button class="btn" data-cmd="new" title="New board">New</button>
     <button class="btn" data-cmd="open" title="Open a .board file (Ctrl+O)">Open</button>
@@ -28,10 +28,12 @@
     <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
   </div>
   <div class="group">
-    <button class="btn icon" data-cmd="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3"/></svg></button>
-    <button class="btn icon" data-cmd="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3"/></svg></button>
+    <div class="group" id="histGroup">
+      <button class="btn icon" data-cmd="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3"/></svg></button>
+      <button class="btn icon" data-cmd="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3"/></svg></button>
+    </div>
     <button class="btn" id="bgBtn" title="Page background">Background <span class="sw" id="bgSwatch"></span></button>
-    <button class="btn" id="bigBtn" title="Big buttons for TV / touch screens">TV</button>
+    <button class="btn" id="bigBtn" title="TV / touch mode: everything in one small cube you can drag around">TV mode</button>
   </div>
 </header>
 
@@ -73,6 +75,22 @@
     <button class="btn" data-cmd="fit" title="Fit everything on screen (Home)">Fit</button>
   </div>
   <div id="toast"></div>
+
+  <div id="cube" hidden>
+    <button id="cubeBtn" title="Tap to open, drag to move"><span id="cubeIcon"></span><span id="cubeColor"></span></button>
+    <div id="cubePanel" hidden>
+      <div class="seg" id="cubeTabs">
+        <button class="btn small" data-tab="tools">Tools</button>
+        <button class="btn small" data-tab="color">Color</button>
+        <button class="btn small" data-tab="page">Pages</button>
+        <button class="btn small" data-tab="file">File</button>
+      </div>
+      <div class="cubeTab" data-tab="tools"></div>
+      <div class="cubeTab" data-tab="color"></div>
+      <div class="cubeTab" data-tab="page"></div>
+      <div class="cubeTab" data-tab="file"></div>
+    </div>
+  </div>
 </main>
 
 <footer id="pagebar">
@@ -98,6 +116,6 @@
 
 <div id="menu" class="menu" hidden></div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="app.js?v=1.0.0"></script>
+<script src="app.js?v=1.1.0"></script>
 </body>
 </html>

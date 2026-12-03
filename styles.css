@@ -13,13 +13,6 @@
   --thumbW: 128px;
   --thumbH: 72px;
 }
-body.big {
-  --btn: 56px;
-  --fs: 18px;
-  --sw: 42px;
-  --thumbW: 176px;
-  --thumbH: 99px;
-}
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
@@ -133,7 +126,6 @@ svg { width: 60%; height: 60%; fill: none; stroke: currentColor; stroke-width: 2
 .label { color: var(--muted); font-size: 0.92em; display: flex; justify-content: space-between; }
 .label b { color: var(--text); }
 input[type=range] { width: 100%; height: var(--btn); margin: 0; accent-color: var(--accent); }
-body.big input[type=range] { transform: scaleY(1.6); }
 .seg { display: flex; gap: 4px; }
 .seg .btn { flex: 1; padding: 0 4px; min-width: 0; }
 
@@ -251,6 +243,64 @@ body.big input[type=range] { transform: scaleY(1.6); }
 .menu button:hover { background: var(--ui2); }
 .menu button:disabled { opacity: 0.4; cursor: default; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+
+button, select, input { touch-action: manipulation; }
+
+/* ---------- TV / touch mode: everything lives in one draggable cube ---------- */
+body.tv { grid-template-rows: 1fr; }
+body.tv #topbar, body.tv #hint { display: none; }
+#cube { position: absolute; left: 12px; top: 12px; width: 56px; height: 56px; z-index: 8; touch-action: none; }
+#cube[hidden], #cubePanel[hidden], .cubeTab[hidden] { display: none; }
+#cubeBtn {
+  width: 56px; height: 56px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ui);
+  color: var(--text);
+  box-shadow: 0 3px 12px rgba(0,0,0,0.18);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  cursor: grab;
+  touch-action: none;
+}
+#cubeBtn.open { border-color: var(--accent); color: var(--accent); }
+#cubeIcon { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+#cubeIcon svg { width: 100%; height: 100%; }
+#cubeColor { width: 30px; height: 6px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.25); }
+#cubePanel {
+  position: absolute;
+  top: 0; left: 64px;
+  width: 284px;
+  padding: 8px;
+  background: var(--ui);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+  display: flex; flex-direction: column; gap: 8px;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.cubeTab { display: flex; flex-direction: column; gap: 8px; }
+#cubeTabs .btn { height: 36px; }
+#cube .btn, #cube .tool { height: 42px; }
+#cube #tools { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+#cube .tool { width: auto; }
+#cube #histGroup .btn { flex: 1; width: auto; }
+#cube #zoomBox, #cube #sidepanel, #cube #pagebar {
+  position: static; width: auto; max-height: none; padding: 0; border: 0; box-shadow: none; overflow: visible;
+}
+#cube #zoomBox .btn { flex: 1; min-width: 0; }
+#cube #swatches { grid-template-columns: repeat(5, 1fr); }
+#cube .swatch { width: auto; height: 36px; }
+#cube .pick span { width: 42px; }
+#cube #fileGroup { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+#cube .logo { display: none; }
+#cube #filename { grid-column: 1 / -1; max-width: none; margin: 0; display: block; }
+#cube #bgBtn, #cube #bigBtn { width: 100%; }
+#cube #pagebar { flex-wrap: wrap; gap: 5px; }
+#cube #pages { order: -1; flex: 1 1 100%; flex-wrap: wrap; max-height: 230px; overflow-y: auto; gap: 6px; touch-action: pan-y; }
+#cube .thumb { width: 84px; height: 47px; }
+#cube #pagebar > .btn { flex: 1; }
 
 @media (max-width: 760px) {
   #filename { display: none; }

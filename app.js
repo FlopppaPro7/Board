@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -11,7 +11,8 @@ const FONT = '"Segoe UI", system-ui, -apple-system, Arial, sans-serif';
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
-const LONG_PRESS_MS = 550, MOVE_SLOP = 7;
+const LONG_PRESS_MS = 550;
+const PALM_AREA = 60 * 60;   // touch contact bigger than this (px²) is treated as a palm
 
 const PALETTES = {
   'Default':   ['#1e1e1e', '#ffffff', '#868e96', '#e03131', '#f08c00', '#ffd43b', '#2f9e44', '#1971c2', '#7048e8', '#c2255c'],
@@ -37,7 +38,7 @@ let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'n
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      big: document.body.classList.contains('big') }));
+      tv: tvMode, cube: cubePos, cubeTab }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -60,6 +61,14 @@ let clipboard = null;
 let hoverId = null;
 let longPress = null;
 let suppressMenu = false;
+let cubePos = prefs.cube && isFinite(prefs.cube.x) ? { x: +prefs.cube.x, y: +prefs.cube.y } : { x: 12, y: 12 };
+let cubeTab = ['tools', 'color', 'page', 'file'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
+let tvMode = false;         // TV / touch mode: UI in the floating cube, finger-sized hit areas
+let touchMode = false;       // last pointer was a finger (or we're in TV mode)
+let lastTap = null;
+const ignored = new Set();   // pointer ids rejected as palms
+const slop = () => touchMode ? 14 : 7;              // px a press may wiggle and still count as a tap/hold
+const hitTolPx = () => touchMode ? 16 : 5;          // px around lines that still counts as touching them
 const pointers = new Map();  // touch pointers for pinch
 const mouse = { sx: 0, sy: 0, wx: 0, wy: 0 };
 
@@ -177,7 +186,7 @@ function hitObj(o, x, y, tol) {
   return false;
 }
 function topHit(x, y) {
-  const objs = page().objects, tol = 5 / page().view.z;
+  const objs = page().objects, tol = hitTolPx() / page().view.z;
   for (let i = objs.length - 1; i >= 0; i--) if (objs[i] !== editingObj && hitObj(objs[i], x, y, tol)) return objs[i];
   return null;
 }
@@ -332,7 +341,7 @@ function polyScreen(c, pts) {
   pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? c.lineTo(sx, sy) : c.moveTo(sx, sy); });
   c.closePath();
 }
-const handleSize = () => document.body.classList.contains('big') ? 22 : 12;
+const handleSize = () => 12;
 function selectionHandles() {
   if (tool !== 'select' || !selection.size || modal || editingObj) return null;
   const b = boundsOf(selectedObjs());
@@ -518,7 +527,7 @@ function finishInteractions() { cancelLongPress(); if (modal) confirmModal(); fi
 
 function handleAt(sx, sy) {
   const h = selectionHandles(); if (!h) return null;
-  const r = handleSize() * 0.9;
+  const r = touchMode ? 24 : handleSize() * 0.9;   // finger-sized grab area, handles still drawn small
   if (Math.hypot(sx - h.rot[0], sy - h.rot[1]) <= r) return { kind: 'hrotate', h };
   for (let i = 0; i < 4; i++) {
     const [x, y] = h.corners[i];
@@ -537,7 +546,12 @@ canvas.addEventListener('pointerdown', e => {
     if (e.button === 2) { cancelModal(); suppressMenu = true; } else if (e.button === 0) confirmModal();
     return;
   }
+  touchMode = tvMode || e.pointerType === 'touch';
+  // a tap on the board while the cube is open just closes the cube (no stray dot)
+  if (tvMode && cubeOpen()) { closeCube(); ignored.add(e.pointerId); return; }
   if (e.pointerType === 'touch') {
+    // palm rejection: a very large contact patch is a hand resting on the screen, not a finger
+    if (e.width * e.height > PALM_AREA) { ignored.add(e.pointerId); return; }
     pointers.set(e.pointerId, { x: sx, y: sy });
     if (pointers.size === 2) { abortDrag(); startPinch(); return; }
     if (pointers.size > 2) return;
@@ -545,6 +559,7 @@ canvas.addEventListener('pointerdown', e => {
   if (e.button === 1) {
     e.preventDefault();
     drag = e.ctrlKey ? { mode: 'zoom', ly: sy, ax: sx, ay: sy } : { mode: 'pan', lx: sx, ly: sy };
+    drag.pid = e.pointerId;
     capture(e); updateCursor(); return;
   }
   if (e.button !== 0) return;
@@ -601,6 +616,7 @@ canvas.addEventListener('pointerdown', e => {
       break;
     }
   }
+  if (drag) drag.pid = e.pointerId;
   requestRender();
 });
 
@@ -610,10 +626,13 @@ canvas.addEventListener('pointermove', e => {
     pointers.set(e.pointerId, { x: sx, y: sy });
     if (drag && drag.mode === 'pinch') { updatePinch(); return; }
   }
+  if (ignored.has(e.pointerId)) return;
+  if (drag && drag.pid !== undefined && e.pointerId !== drag.pid) return;   // another finger / palm: ignore
   setMouse(sx, sy); mouse.inside = true;
-  if (longPress && Math.hypot(sx - longPress.sx, sy - longPress.sy) > MOVE_SLOP) cancelLongPress();
+  if (longPress && Math.hypot(sx - longPress.sx, sy - longPress.sy) > slop()) cancelLongPress();
   if (modal) { updateModal(); return; }
   if (!drag) {
+    touchMode = tvMode || e.pointerType === 'touch';
     if (tool === 'select') {
       const hit = topHit(mouse.wx, mouse.wy), id = hit ? hit.id : null;
       const hd = handleAt(sx, sy);
@@ -650,7 +669,7 @@ canvas.addEventListener('pointermove', e => {
       drawing.x2 = x2; drawing.y2 = y2; requestRender(); break;
     }
     case 'move': {
-      if (!drag.started) { if (Math.hypot(sx - drag.sx, sy - drag.sy) < MOVE_SLOP) break; drag.started = true; cancelLongPress(); }
+      if (!drag.started) { if (Math.hypot(sx - drag.sx, sy - drag.sy) < slop()) break; drag.started = true; cancelLongPress(); }
       if (!drag.pushed) { pushUndo(); drag.pushed = true; }
       resetOrigs(drag.origs);
       let dx = mouse.wx - drag.wx, dy = mouse.wy - drag.wy;
@@ -682,19 +701,30 @@ canvas.addEventListener('pointermove', e => {
       requestRender(); break;
     }
     case 'box':
-      if (!drag.started && Math.hypot(sx - drag.sx, sy - drag.sy) >= MOVE_SLOP) { drag.started = true; cancelLongPress(); }
+      if (!drag.started && Math.hypot(sx - drag.sx, sy - drag.sy) >= slop()) { drag.started = true; cancelLongPress(); }
       requestRender(); break;
   }
 });
 
 function endPointer(e) {
+  if (ignored.delete(e.pointerId)) return;
   if (e.pointerType === 'touch') {
     pointers.delete(e.pointerId);
     if (drag && drag.mode === 'pinch') { if (pointers.size < 2) drag = null; return; }
   }
+  if (drag && drag.pid !== undefined && e.pointerId !== drag.pid) return;   // a different finger lifted
   cancelLongPress();
   if (!drag) return;
   const d = drag; drag = null;
+  // double-tap (touch screens don't always send dblclick): edit the text under the finger
+  if (e.type === 'pointerup' && tool === 'select' && (d.mode === 'move' || d.mode === 'box') && !d.started) {
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 400 && Math.hypot(mouse.sx - lastTap.x, mouse.sy - lastTap.y) < 30) {
+      lastTap = null;
+      const hit = topHit(mouse.wx, mouse.wy);
+      if (hit && hit.type === 'text') { startTextEdit(hit, false); return; }
+    } else lastTap = { t: now, x: mouse.sx, y: mouse.sy };
+  }
   switch (d.mode) {
     case 'draw':
       if (e.type === 'pointerup') { pushUndo(); page().objects.push(drawing); touch(); }
@@ -724,7 +754,7 @@ canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('pointerleave', () => { mouse.inside = false; if (tool === 'eraser') requestRender(); });
 canvas.addEventListener('dblclick', e => {
-  if (tool !== 'select') return;
+  if (tool !== 'select' || editingObj) return;
   const [sx, sy] = evPos(e), [wx, wy] = toWorld(sx, sy), hit = topHit(wx, wy);
   if (hit && hit.type === 'text') startTextEdit(hit, false);
 });
@@ -823,7 +853,7 @@ function setTool(t) {
   hoverId = null;
   selectionChanged();
   $('#fillRow').style.display = (t === 'rect' || t === 'ellipse' || (t === 'select' && selectedObjs().some(o => o.type === 'rect' || o.type === 'ellipse'))) ? '' : 'none';
-  updateCursor(); updateHint();
+  updateCursor(); updateHint(); updateCubeFace();
 }
 function updateCursor() {
   canvas.style.cursor = drag && (drag.mode === 'pan') ? 'grabbing'
@@ -858,6 +888,7 @@ function setColor(c) {
   $$('#swatches .swatch').forEach(s => s.classList.toggle('on', s.dataset.c.toLowerCase() === c.toLowerCase()));
   if (tool === 'select' && selection.size) { pushUndo('color'); for (const o of selectedObjs()) o.color = c; touch(); }
   if (editingObj) { editingObj.color = c; placeTextEditor(); }
+  updateCubeFace();
   savePrefs();
 }
 function buildPalettes() {
@@ -1114,12 +1145,90 @@ const COMMANDS = {
   addpage: () => addPage(), prevpage: () => gotoPage(current - 1), nextpage: () => gotoPage(current + 1),
 };
 $$('[data-cmd]').forEach(b => b.addEventListener('click', () => COMMANDS[b.dataset.cmd]()));
-$('#bigBtn').addEventListener('click', () => setBig(!document.body.classList.contains('big')));
-function setBig(on) {
-  document.body.classList.toggle('big', on);
+$('#bigBtn').addEventListener('click', () => setTV(!tvMode));
+
+// ---------------------------------------------------------------- TV mode: the floating cube
+// The normal toolbar pieces are moved (not copied) into the cube's tabs, so every button keeps working.
+const cube = $('#cube'), cubeBtn = $('#cubeBtn'), cubePanel = $('#cubePanel');
+const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
+const moved = [];   // [element, oldParent, oldNextSibling] in move order
+function setTV(on) {
+  finishInteractions(); hideMenus();
+  tvMode = on; touchMode = on;
+  document.body.classList.toggle('tv', on);
   $('#bigBtn').classList.toggle('on', on);
-  savePrefs(); requestAnimationFrame(() => { resize(); buildPageStrip(); });
+  $('#bigBtn').textContent = on ? 'Leave TV mode' : 'TV mode';
+  if (on) {
+    for (const [tab, sels] of Object.entries(CUBE_LAYOUT)) {
+      const box = cubePanel.querySelector(`.cubeTab[data-tab="${tab}"]`);
+      for (const s of sels) { const el = $(s); moved.push([el, el.parentNode, el.nextSibling]); box.append(el); }
+    }
+  } else {
+    while (moved.length) { const [el, p, next] = moved.pop(); p.insertBefore(el, next); }
+    closeCube();
+  }
+  cube.hidden = !on;
+  setCubeTab(cubeTab);
+  savePrefs();
+  resize(); placeCube();
+  requestAnimationFrame(() => { resize(); placeCube(); buildPageStrip(); });
 }
+const cubeOpen = () => !cubePanel.hidden;
+function openCube() { cubePanel.hidden = false; cubeBtn.classList.add('open'); placeCube(); if (cubeTab === 'page') buildPageStrip(); }
+function closeCube() { cubePanel.hidden = true; cubeBtn.classList.remove('open'); hideMenus(); }
+function setCubeTab(t) {
+  cubeTab = t;
+  $$('#cubeTabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $$('.cubeTab').forEach(d => { d.hidden = d.dataset.tab !== t; });
+  if (cubeOpen()) placeCube();
+  savePrefs();
+}
+function placeCube() {
+  if (!tvMode) return;
+  cubePos.x = clamp(cubePos.x, 4, Math.max(4, W - 60));
+  cubePos.y = clamp(cubePos.y, 4, Math.max(4, H - 60));
+  cube.style.left = cubePos.x + 'px'; cube.style.top = cubePos.y + 'px';
+  if (!cubeOpen()) return;
+  cubePanel.style.maxHeight = (H - 8) + 'px';
+  const pw = cubePanel.offsetWidth, ph = cubePanel.offsetHeight;
+  // open on the side with room, keep it inside the board
+  cubePanel.style.left = (cubePos.x + 64 + pw <= W - 4 || cubePos.x < pw + 12) ? '64px' : -(pw + 8) + 'px';
+  let top = 0;
+  if (cubePos.y + ph > H - 4) top = H - 4 - ph - cubePos.y;
+  if (cubePos.y + top < 4) top = 4 - cubePos.y;
+  cubePanel.style.top = top + 'px';
+}
+function updateCubeFace() {
+  const b = document.querySelector(`.tool[data-tool="${tool}"]`);
+  $('#cubeIcon').innerHTML = b ? b.innerHTML : '';
+  $('#cubeColor').style.background = color;
+}
+let cubeDrag = null;
+cubeBtn.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { cubeBtn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  cubeDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x0: cubePos.x, y0: cubePos.y, moved: false };
+});
+cubeBtn.addEventListener('pointermove', e => {
+  if (!cubeDrag || e.pointerId !== cubeDrag.id) return;
+  const dx = e.clientX - cubeDrag.sx, dy = e.clientY - cubeDrag.sy;
+  if (!cubeDrag.moved && Math.hypot(dx, dy) < 10) return;
+  cubeDrag.moved = true; cubeBtn.style.cursor = 'grabbing';
+  cubePos.x = cubeDrag.x0 + dx; cubePos.y = cubeDrag.y0 + dy;
+  placeCube();
+});
+function endCubeDrag(e) {
+  if (!cubeDrag || e.pointerId !== cubeDrag.id) return;
+  const wasTap = !cubeDrag.moved && e.type === 'pointerup';
+  cubeDrag = null; cubeBtn.style.cursor = '';
+  if (wasTap) cubeOpen() ? closeCube() : openCube();
+  else savePrefs();
+}
+cubeBtn.addEventListener('pointerup', endCubeDrag);
+cubeBtn.addEventListener('pointercancel', endCubeDrag);
+$$('#cubeTabs [data-tab]').forEach(b => b.addEventListener('click', () => setCubeTab(b.dataset.tab)));
+// picking a tool in the cube closes it so you can draw straight away
+$('#tools').addEventListener('click', e => { if (tvMode && e.target.closest('.tool')) closeCube(); });
 
 addEventListener('keydown', e => {
   const tag = e.target.tagName;
@@ -1191,17 +1300,20 @@ function resize() {
   W = stage.clientWidth; H = stage.clientHeight;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  placeCube();
   requestRender();
 }
 new ResizeObserver(resize).observe(stage);
 resize();
 pages[0].view = { px: W / 2, py: H / 2, z: 1 };
-const startBig = typeof prefs.big === 'boolean' ? prefs.big : matchMedia('(pointer: coarse)').matches;
-document.body.classList.toggle('big', startBig); $('#bigBtn').classList.toggle('on', startBig);
-if (startBig) resize();
 buildPalettes();
 setFill(fillMode);
 setTool('pen');
+// TV mode: remembered choice, otherwise on for touch-first screens
+if (typeof prefs.tv === 'boolean' ? prefs.tv : matchMedia('(pointer: coarse)').matches) {
+  setTV(true);
+  requestAnimationFrame(() => { pages[0].view = { px: W / 2, py: H / 2, z: 1 }; requestRender(); });
+}
 structureChanged();
 updateTitle();
 console.log('Board ' + APP_VERSION);
