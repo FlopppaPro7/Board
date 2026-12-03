@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -38,7 +38,7 @@ let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'n
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      tv: tvMode, cube: cubePos, cubeTab }));
+      tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -63,6 +63,8 @@ let longPress = null;
 let suppressMenu = false;
 let cubePos = prefs.cube && isFinite(prefs.cube.x) ? { x: +prefs.cube.x, y: +prefs.cube.y } : { x: 12, y: 12 };
 let cubeTab = ['tools', 'color', 'page', 'file'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
+let cubeSize = prefs.cubeSize && isFinite(prefs.cubeSize.w) ? { w: +prefs.cubeSize.w, h: isFinite(prefs.cubeSize.h) ? +prefs.cubeSize.h : 0 } : null;
+let cubePinned = prefs.cubePinned === true;
 let tvMode = false;         // TV / touch mode: UI in the floating cube, finger-sized hit areas
 let touchMode = false;       // last pointer was a finger (or we're in TV mode)
 let lastTap = null;
@@ -548,7 +550,7 @@ canvas.addEventListener('pointerdown', e => {
   }
   touchMode = tvMode || e.pointerType === 'touch';
   // a tap on the board while the cube is open just closes the cube (no stray dot)
-  if (tvMode && cubeOpen()) { closeCube(); ignored.add(e.pointerId); return; }
+  if (tvMode && cubeOpen() && !cubePinned) { closeCube(); ignored.add(e.pointerId); return; }
   if (e.pointerType === 'touch') {
     // palm rejection: a very large contact patch is a hand resting on the screen, not a finger
     if (e.width * e.height > PALM_AREA) { ignored.add(e.pointerId); return; }
@@ -1174,8 +1176,40 @@ function setTV(on) {
   requestAnimationFrame(() => { resize(); placeCube(); buildPageStrip(); });
 }
 const cubeOpen = () => !cubePanel.hidden;
-function openCube() { cubePanel.hidden = false; cubeBtn.classList.add('open'); placeCube(); if (cubeTab === 'page') buildPageStrip(); }
-function closeCube() { cubePanel.hidden = true; cubeBtn.classList.remove('open'); hideMenus(); }
+function openCube() { cubePanel.hidden = false; cubeBtn.classList.add('open'); placeCube(); if (cubeTab === 'page') buildPageStrip(); savePrefs(); }
+function closeCube() { cubePanel.hidden = true; cubeBtn.classList.remove('open'); hideMenus(); savePrefs(); }
+// closes only when not pinned (used by "picked a tool" and "tapped the board")
+function autoCloseCube() { if (!cubePinned) closeCube(); }
+function setCubePin(on) {
+  cubePinned = on;
+  $('#cubePin').classList.toggle('on', on);
+  $('#cubePin').title = on ? 'Kept open — tap to let it close by itself again' : 'Keep open: the cube stays open while you draw';
+  savePrefs();
+}
+$('#cubePin').addEventListener('click', () => setCubePin(!cubePinned));
+function applyCubeSize() {
+  cubePanel.style.width = cubeSize ? clamp(cubeSize.w, 220, Math.max(220, W - 72)) + 'px' : '';
+  cubePanel.style.height = cubeSize && cubeSize.h ? clamp(cubeSize.h, 120, Math.max(120, H - 8)) + 'px' : '';
+}
+// resize grip: drag the corner to change width (x) and height (y); double-tap it to reset
+let gripDrag = null;
+const grip = $('#cubeGrip');
+grip.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  try { grip.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  gripDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, w0: cubePanel.offsetWidth, h0: cubePanel.offsetHeight,
+    left: cubePanel.classList.contains('leftSide') };
+});
+grip.addEventListener('pointermove', e => {
+  if (!gripDrag || e.pointerId !== gripDrag.id) return;
+  const dx = e.clientX - gripDrag.sx, dy = e.clientY - gripDrag.sy;
+  cubeSize = { w: gripDrag.w0 + (gripDrag.left ? -dx : dx), h: gripDrag.h0 + dy };
+  applyCubeSize(); placeCube(gripDrag.left ? 'left' : 'right');
+});
+const endGrip = e => { if (gripDrag && e.pointerId === gripDrag.id) { gripDrag = null; savePrefs(); } };
+grip.addEventListener('pointerup', endGrip);
+grip.addEventListener('pointercancel', endGrip);
+grip.addEventListener('dblclick', () => { cubeSize = null; applyCubeSize(); placeCube(); savePrefs(); });
 function setCubeTab(t) {
   cubeTab = t;
   $$('#cubeTabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
@@ -1183,16 +1217,19 @@ function setCubeTab(t) {
   if (cubeOpen()) placeCube();
   savePrefs();
 }
-function placeCube() {
+function placeCube(lockSide) {
   if (!tvMode) return;
   cubePos.x = clamp(cubePos.x, 4, Math.max(4, W - 60));
   cubePos.y = clamp(cubePos.y, 4, Math.max(4, H - 60));
   cube.style.left = cubePos.x + 'px'; cube.style.top = cubePos.y + 'px';
   if (!cubeOpen()) return;
   cubePanel.style.maxHeight = (H - 8) + 'px';
+  applyCubeSize();
   const pw = cubePanel.offsetWidth, ph = cubePanel.offsetHeight;
-  // open on the side with room, keep it inside the board
-  cubePanel.style.left = (cubePos.x + 64 + pw <= W - 4 || cubePos.x < pw + 12) ? '64px' : -(pw + 8) + 'px';
+  // open on the side with room (kept fixed while resizing), keep it inside the board
+  const right = lockSide ? lockSide === 'right' : (cubePos.x + 64 + pw <= W - 4 || cubePos.x < pw + 12);
+  cubePanel.classList.toggle('leftSide', !right);
+  cubePanel.style.left = right ? '64px' : -(pw + 8) + 'px';
   let top = 0;
   if (cubePos.y + ph > H - 4) top = H - 4 - ph - cubePos.y;
   if (cubePos.y + top < 4) top = 4 - cubePos.y;
@@ -1228,7 +1265,7 @@ cubeBtn.addEventListener('pointerup', endCubeDrag);
 cubeBtn.addEventListener('pointercancel', endCubeDrag);
 $$('#cubeTabs [data-tab]').forEach(b => b.addEventListener('click', () => setCubeTab(b.dataset.tab)));
 // picking a tool in the cube closes it so you can draw straight away
-$('#tools').addEventListener('click', e => { if (tvMode && e.target.closest('.tool')) closeCube(); });
+$('#tools').addEventListener('click', e => { if (tvMode && e.target.closest('.tool')) autoCloseCube(); });
 
 addEventListener('keydown', e => {
   const tag = e.target.tagName;
@@ -1310,8 +1347,11 @@ buildPalettes();
 setFill(fillMode);
 setTool('pen');
 // TV mode: remembered choice, otherwise on for touch-first screens
+const reopenCube = cubePinned && prefs.cubeWasOpen === true;
+setCubePin(cubePinned);
 if (typeof prefs.tv === 'boolean' ? prefs.tv : matchMedia('(pointer: coarse)').matches) {
   setTV(true);
+  if (reopenCube) openCube();   // a pinned cube that was open comes back open
   requestAnimationFrame(() => { pages[0].view = { px: W / 2, py: H / 2, z: 1 }; requestRender(); });
 }
 structureChanged();

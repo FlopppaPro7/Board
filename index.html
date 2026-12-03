@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.1.0">
+<link rel="stylesheet" href="styles.css?v=1.2.0">
 </head>
 <body>
 <header id="topbar">
@@ -84,11 +84,13 @@
         <button class="btn small" data-tab="color">Color</button>
         <button class="btn small" data-tab="page">Pages</button>
         <button class="btn small" data-tab="file">File</button>
+        <button class="btn small icon" id="cubePin" title="Keep open: the cube stays open while you draw"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4z M12 13v8"/></svg></button>
       </div>
       <div class="cubeTab" data-tab="tools"></div>
       <div class="cubeTab" data-tab="color"></div>
       <div class="cubeTab" data-tab="page"></div>
       <div class="cubeTab" data-tab="file"></div>
+      <div id="cubeGrip" title="Drag to resize"></div>
     </div>
   </div>
 </main>
@@ -116,6 +118,6 @@
 
 <div id="menu" class="menu" hidden></div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="app.js?v=1.1.0"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>

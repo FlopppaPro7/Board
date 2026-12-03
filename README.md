@@ -10,7 +10,8 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 - Save / open `.board` files (all pages in one file)
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Color / Pages / File), drag it anywhere on the board. The cube shows the
-  current tool and color. Finger-friendly: bigger touch areas around lines and handles, palm rejection,
+  current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it
+  (width and height, double-tap the grip to reset). Finger-friendly: bigger touch areas around lines and handles, palm rejection,
   double-tap to edit text, two-finger pinch/pan. Turns on by itself on touch-first screens.
 
 ## Mouse / touch (left click only)
