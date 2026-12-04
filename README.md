@@ -4,10 +4,10 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 
 ## Features
 - Tools: select/move, hand (pan), pen, eraser, line, arrow, rectangle, ellipse, text
-- **Add-ons**: Chemistry, Physics and Handwriting to text are off until you turn them on, so the board starts simple.
+- **Add-ons**: Chemistry, Chem+, Physics and Handwriting to text are off until you turn them on, so the board starts simple.
   Press **Add-ons** in the top bar (in TV mode: the puzzle-piece tab in the cube, or hold the board → **Add-ons…**) and
   flip the switches. Turning one on adds its buttons: Chemistry adds the Lab stamps and Molecules tools (and the Lab tab
-  in TV mode) and the chemistry calculator; Physics adds the pendulum button among the tools; Handwriting adds
+  in TV mode) and the chemistry calculator; Chem+ (it turns Chemistry on too) adds the atom viewer and four calculator tabs; Physics adds the pendulum button among the tools; Handwriting adds
   **To text** and **Train my handwriting…**. Turning one off only hides its buttons and keys: things already on the board
   keep working, and opening a board that uses an add-on that is off says where to turn it on. The choice is remembered.
 - Color palettes (Default, Markers, Pastel, Neon, Earth, Grayscale, Chalk) + custom picker + **My colors**
@@ -95,6 +95,29 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   The liquid takes the indicator's colour (phenolphthalein, methyl orange, methyl red, bromothymol blue, litmus, universal).
   End points are marked on the curve; **Write result** writes the titre calculation (n = c × V, mole ratio, concentration).
   Hold any flask or beaker → **Titration…** to use it.
+- **Chem+** (turn on **Chem+** in Add-ons): high school to university chemistry.
+  - **Watch the atoms**: type a reaction (or hold an equation on the board → **Watch the atoms move…**, or the board menu →
+    **Watch atoms react…**). It balances it, builds every molecule and animates it in three steps: the bonds that break flash
+    red and let go, the atoms travel to where they end up (in a redox reaction the electrons e⁻ travel too, from the atoms that
+    are oxidised to the ones that are reduced), and the new bonds glow green as they form. A list says what happens:
+    "H moves from Cl to N (a proton transfer)", "Zn loses 2 e⁻ (oxidised, 0 → +2)", "NH₄⁺ forms (an ion)", bonds broken and
+    made, and ΔH from bond enthalpies. Play / pause, **Step**, speed, balls or letters, **Write on board**, and ready-made
+    examples (proton transfer, combustion, metal displacement, Haber process, esters, …). Each atom is matched so that the
+    fewest bonds break: it shows where every atom ends up, not the real step-by-step mechanism.
+  - **Gases**: PV = nRT and the combined gas law (P₁V₁/T₁ = P₂V₂/T₂, also Boyle, Charles, Gay-Lussac), gas density and
+    molar mass (M = dRT/P, it guesses the gas), partial pressures (Dalton), effusion (Graham), molar volume at any T and P,
+    real gases (van der Waals), and a unit converter. Every box takes its own unit: atm, kPa, bar, mmHg, torr, Pa, psi;
+    L, mL, dm³, cm³, m³; K, °C, °F.
+  - **Energy**: ΔH°, ΔS°, ΔG° and K of a reaction from built-in data tables (Hess's law, about 140 substances and ions with
+    states; it says if it is spontaneous and above or below which temperature), ΔH from bond enthalpies, q = mcΔT with ΔH per
+    mole, ΔG = ΔH − TΔS, ΔG° = −RT ln K, Kp = Kc(RT)^Δn (Δn read from the equation), van 't Hoff, Le Chatelier (what each
+    change does), Clausius–Clapeyron.
+  - **Rates**: the rate law and k from initial rates (one or two reactants), integrated rate laws (zero, first, second order)
+    with half-life, radioactive decay, Arrhenius (Ea from two temperatures, or k = A e^(−Ea/RT)).
+  - **Electro**: a galvanic cell from two half-cells picked from a table of standard reduction potentials (E°cell, the
+    overall balanced equation, cell notation, ΔG° and K), the Nernst equation, electrolysis (Faraday: mass, current or time),
+    ΔG = −nFE.
+  Fill in all but one box and the empty one is worked out, with the working shown; **Write on board** writes it as formula text.
 - **Physics sandbox** (turn on **Physics** in Add-ons, then press the pendulum button among the tools; in TV mode it's in the cube's Tools tab). Draw with the normal tools,
   press **▶ Play**, and the drawing falls, rolls, bounces and swings. **■ Stop** puts everything back; **Keep** leaves things
   where they ended up (Undo puts them back). **Step** moves on 1/30 s; speed ¼× to 2× for slow motion.
