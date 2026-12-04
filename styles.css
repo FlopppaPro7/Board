@@ -377,3 +377,12 @@ body.tv #topbar, body.tv #hint { display: none; }
   #sidepanel { top: auto; bottom: calc(var(--btn) + 26px); max-height: 50%; }
   #hint { display: none; }
 }
+
+/* ---------- chemistry in TV mode ---------- */
+.cubeOnly { display: none; flex-direction: column; gap: 6px; }
+#cube .cubeOnly { display: flex; }
+#cube .cubeTab[data-lab="mol"] #stampPanel, #cube .cubeTab[data-lab="glass"] #molPanel { display: none; }
+#selbar [hidden], #molbar [hidden] { display: none; }
+#molbar { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 150px); width: max-content; }
+#molbar .mbBond, #molbar .mbCharge { display: flex; gap: 5px; }
+body.tv #molbar .btn, body.tv #selbar .btn { height: 46px; min-width: 46px; font-size: 1.05em; }

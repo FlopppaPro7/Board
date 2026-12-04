@@ -29,10 +29,18 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   put a substance in, what is inside, universal indicator (pH colour), pour out as molecules, empty.
   With the glassware selected, the formula buttons in the panel put that substance straight in.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
-  Tap the cube to open it (tabs: Tools / Color / Pages / File), drag it anywhere on the board. The cube shows the
+  Tap the cube to open it (tabs: Tools / Style / Lab / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it
   (width and height, double-tap the grip to reset). Finger-friendly: bigger touch areas around lines and handles, palm rejection,
   double-tap to edit text, two-finger pinch/pan. Turns on by itself on touch-first screens.
+  Chemistry in TV mode:
+  - The **Lab** tab has two pages: **Molecules** (formula box, quick formulas, elements, bonds, looks) and
+    **Glassware** (pick the liquid first, then the kind). It opens on the right page for the current tool.
+  - Picking the Molecule or lab-stamp tool shows a short how-to, since TV mode has no hint line.
+  - With atoms picked, the bar at the top has big buttons: Take out, Whole, +H, bonds — = ≡, charge − +,
+    **Atoms…** (opens the Lab tab) and Delete.
+  - With the Select tool, the bar gets **Lab ▾** for glassware (put in, inside, indicator, pour out, empty),
+    **Atoms** for a molecule, or **Molecule** for formula text.
 
 ## Mouse / touch (left click only)
 - Hand tool or two-finger drag to move around, pinch or −/+ buttons to zoom, **Fit** to see everything

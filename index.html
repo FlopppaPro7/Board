@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.4.0">
+<link rel="stylesheet" href="styles.css?v=1.4.1">
 </head>
 <body>
 <header id="topbar">
@@ -70,6 +70,14 @@
       <div class="label tiny">H2O · Fe^3+ · x^2 · -&gt; · &lt;=&gt; · \Delta</div>
     </div>
     <div id="stampPanel">
+      <div class="cubeOnly">
+        <div class="label">Liquid inside <span class="tiny">pick first · Light = water</span></div>
+        <div class="seg">
+          <button class="btn small" data-fill="none">Empty</button>
+          <button class="btn small" data-fill="light">Light</button>
+          <button class="btn small" data-fill="solid">Solid</button>
+        </div>
+      </div>
       <div class="label">Lab stamps <span class="tiny">tap one, then tap the board</span></div>
       <div id="stampGrid"></div>
     </div>
@@ -113,6 +121,7 @@
     <button class="btn" data-cmd="duplicate" title="Duplicate (Shift+D)">Duplicate</button>
     <button class="btn" data-cmd="front" title="Bring to front">Front</button>
     <button class="btn" data-cmd="back" title="Send to back">Back</button>
+    <button class="btn" id="selCtx" hidden></button>
     <button class="btn danger" data-cmd="delete" title="Delete (X / Del)">Delete</button>
   </div>
 
@@ -120,6 +129,9 @@
     <button class="btn" data-molcmd="takeout" title="Pull the picked atoms out into their own piece">Take out</button>
     <button class="btn" data-molcmd="whole" title="Pick the whole molecule">Whole</button>
     <button class="btn" data-molcmd="addh" title="Fill up with hydrogens">+H</button>
+    <span class="mbBond"><button class="btn" data-bond="1" title="Single bond">—</button><button class="btn" data-bond="2" title="Double bond">=</button><button class="btn" data-bond="3" title="Triple bond">≡</button></span>
+    <span class="mbCharge"><button class="btn" data-charge="-1" title="Charge −">−</button><button class="btn" data-charge="1" title="Charge +">+</button></span>
+    <button class="btn" id="molMore" title="Atoms, elements and looks (opens the Lab tab)">Atoms…</button>
     <button class="btn danger" data-molcmd="delete" title="Delete picked atoms / bonds (X / Del)">Delete</button>
   </div>
   <input id="molInput" type="text" hidden autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
@@ -146,7 +158,12 @@
       </div>
       <div class="cubeTab" data-tab="tools"></div>
       <div class="cubeTab" data-tab="color"></div>
-      <div class="cubeTab" data-tab="lab"></div>
+      <div class="cubeTab" data-tab="lab" data-lab="mol">
+        <div class="seg" id="labSwitch">
+          <button class="btn small" data-lab="mol" title="Build molecules, pick atoms, put things in glassware">Molecules</button>
+          <button class="btn small" data-lab="glass" title="Beakers, flasks, test tubes and the liquid inside">Glassware</button>
+        </div>
+      </div>
       <div class="cubeTab" data-tab="page"></div>
       <div class="cubeTab" data-tab="file"></div>
       <div id="cubeGrip" title="Drag to resize"></div>
@@ -177,9 +194,9 @@
 
 <div id="menu" class="menu" hidden></div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.4.0"></script>
-<script src="molecule.js?v=1.4.0"></script>
-<script src="react.js?v=1.4.0"></script>
-<script src="app.js?v=1.4.0"></script>
+<script src="chem.js?v=1.4.1"></script>
+<script src="molecule.js?v=1.4.1"></script>
+<script src="react.js?v=1.4.1"></script>
+<script src="app.js?v=1.4.1"></script>
 </body>
 </html>

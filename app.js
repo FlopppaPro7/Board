@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -425,6 +425,12 @@ const selectedObjs = () => page().objects.filter(o => selection.has(o.id));
 function setSelection(ids) { selection = new Set(ids); selectionChanged(); }
 function selectionChanged() {
   $('#selbar').hidden = !(selection.size && tool === 'select');
+  // one handy chemistry button for the picked thing: glassware menu, pick its atoms, or text -> molecule
+  const one = selection.size === 1 && tool === 'select' ? selectedObjs()[0] : null;
+  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)'] : one && one.type === 'text' ? ['Molecule', 'Turn this formula into a molecule'] : null;
+  $('#selCtx').hidden = !ctx;
+  if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
+  if (tvMode && isContainer(one)) setLabSub('mol');
   syncSizeUI();
   requestRender();
 }
@@ -624,7 +630,7 @@ canvas.addEventListener('pointerdown', e => {
     case 'stamp': {
       const S = Chem.STAMPS[stampKind], z = page().view.z;
       drawing = { id: uid(), type: 'stamp', kind: stampKind, x1: wx, y1: wy, x2: wx, y2: wy, rot: 0,
-        color, size: toolSize.stamp, fill: fillMode, liquid: color };
+        color, size: toolSize.stamp, fill: fillMode, liquid: liquidOf(stampKind, color) };
       drag = { mode: 'stamp', sx, sy, wx, wy, dw: S.w / z, dh: S.h / z };
       break;
     }
@@ -990,7 +996,12 @@ function pruneChem() {
 }
 function chemSelChanged() {
   pruneChem(); chemHover = null;
-  $('#molbar').hidden = !(tool === 'mol' && (chemSel.atoms.size || chemSel.bonds.size));
+  const nA = chemSel.atoms.size, nB = chemSel.bonds.size;
+  $('#molbar').hidden = !(tool === 'mol' && (nA || nB));
+  $('#molbar [data-molcmd="takeout"]').hidden = !nA;
+  $('#molbar .mbBond').hidden = !(nB || nA === 2);
+  $('#molbar .mbCharge').hidden = !nA;
+  $('#molMore').hidden = !tvMode;
   syncSizeUI(); requestRender();
 }
 function setChemSel(atomKeys, bondKeys = []) { chemSel.atoms = new Set(atomKeys); chemSel.bonds = new Set(bondKeys); chemSelChanged(); }
@@ -1332,10 +1343,13 @@ function dropIntoContainers(objs) {
   if (n) { pruneChem(); selectionChanged(); chemSelChanged(); touch(); }
   return n;
 }
+// black / grey / white "liquid" in glassware is shown as water blue
+const greyish = col => { const m = /^#([0-9a-f]{6})$/i.exec(col || ''); if (!m) return false; const n = parseInt(m[1], 16), r = n >> 16, g = n >> 8 & 255, b = n & 255; return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
+const liquidOf = (kind, col) => CONTAINER_KINDS.has(kind) && greyish(col) ? '#a5d8ff' : col;
 function refreshLook(c, gas) {
   const cur = c.contents || [];
   if (c.liquid0 === undefined) c.liquid0 = c.fill && c.fill !== 'none' ? (c.liquid || '#a5d8ff') : '#a5d8ff';
-  if (/^#([0-9a-f]{2})\1\1$/i.test(c.liquid0)) c.liquid0 = '#a5d8ff';   // black / grey / white "liquid" -> show water blue
+  if (greyish(c.liquid0)) c.liquid0 = '#a5d8ff';   // black / grey / white "liquid" -> show water blue
   const lk = Rx.look(cur);
   if ((lk.water || c.ind) && (!c.fill || c.fill === 'none')) c.fill = 'light';
   c.liquid = c.ind ? Rx.indicator(cur)[0] : (lk.tint || c.liquid0);
@@ -1505,7 +1519,13 @@ document.addEventListener('pointerdown', e => {
 function setTool(t) {
   if (modal) confirmModal();
   finishTextEdit();
+  const changed = tool !== t;
   tool = t;
+  // TV mode has no hint line: say how the chemistry tools work, and open the matching Lab page
+  if (tvMode && (t === 'mol' || t === 'stamp')) {
+    setLabSub(t === 'mol' ? 'mol' : 'glass');
+    if (changed) toast(TV_HINTS[t], 5000);
+  }
   $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t !== 'select' && selection.size) selection.clear();
   if (t !== 'mol') { chemSel.atoms.clear(); chemSel.bonds.clear(); closeMolInput(false); }
@@ -1652,7 +1672,7 @@ function setFill(f) {
   if (tool === 'select') {
     const shapes = selectedObjs().filter(o => BOXY.has(o.type));
     // stamps: the liquid takes the current color, so pick a color then press Light/Solid to recolor it
-    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; if (o.type === 'stamp') { o.liquid = o.liquid0 = color; if (o.contents) refreshLook(o); } }); touch(); }
+    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; if (o.type === 'stamp') { o.liquid = o.liquid0 = liquidOf(o.kind, color); if (o.contents) refreshLook(o); } }); touch(); }
   }
 }
 $$('[data-fill]').forEach(b => b.addEventListener('click', () => setFill(b.dataset.fill)));
@@ -1890,6 +1910,7 @@ function setTV(on) {
   }
   cube.hidden = !on;
   setCubeTab(cubeTab);
+  chemSelChanged();
   savePrefs();
   resize(); placeCube();
   requestAnimationFrame(() => { resize(); placeCube(); buildPageStrip(); });
@@ -1906,6 +1927,28 @@ function setCubePin(on) {
   savePrefs();
 }
 $('#cubePin').addEventListener('click', () => setCubePin(!cubePinned));
+// the Lab tab shows one page at a time so nothing ends up below the fold
+let labSub = 'mol';
+function setLabSub(v) {
+  labSub = v;
+  cubePanel.querySelector('.cubeTab[data-tab="lab"]').dataset.lab = v;
+  $$('#labSwitch [data-lab]').forEach(b => b.classList.toggle('on', b.dataset.lab === v));
+  if (cubeOpen()) placeCube();
+}
+$$('#labSwitch [data-lab]').forEach(b => b.addEventListener('click', () => setLabSub(b.dataset.lab)));
+setLabSub('mol');
+$('#molMore').addEventListener('click', () => { setCubeTab('lab'); setLabSub('mol'); openCube(); });
+$('#selCtx').addEventListener('click', e => {
+  const one = selection.size === 1 ? selectedObjs()[0] : null;
+  if (!one) return;
+  const b = boxOf(one);
+  if (isContainer(one)) {
+    const r = e.currentTarget.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    const [sx, sy] = toScreen(b.x + b.w / 2, b.y);
+    showMenu(r.left, r.bottom + 6, containerItems(one, sx + sr.left, sy + sr.top));
+  } else if (one.type === 'mol') enterChem(one, b.x - 1e6, b.y - 1e6);
+  else if (one.type === 'text') textToMolecules(one);
+});
 function applyCubeSize() {
   cubePanel.style.width = cubeSize ? clamp(cubeSize.w, 220, Math.max(220, W - 72)) + 'px' : '';
   cubePanel.style.height = cubeSize && cubeSize.h ? clamp(cubeSize.h, 120, Math.max(120, H - 8)) + 'px' : '';
@@ -2039,6 +2082,10 @@ const TOOL_HINTS = {
   text: 'Click to type · click outside or Esc to finish · click text to edit it · Formula: H2O → H₂O, Fe^3+ → Fe³⁺, -> → →, \\Delta → Δ',
   stamp: 'Tap to place the lab stamp · drag to set its size · Fill Light/Solid adds liquid in the current color · drop molecules into it to mix',
   mol: 'Chem select: tap the board and type NH3 · tap a formula text to turn it into a molecule · tap atoms/bonds to pick them, drag to move · box-drag picks many · double-tap = whole molecule · tap a picked bond again: single/double/triple · drop a molecule into a beaker to mix',
+};
+const TV_HINTS = {
+  mol: 'Tap the board and type a formula (NH3) · tap a text formula to make it a molecule · tap an atom to pick it · hold for more',
+  stamp: 'Tap the board to place glassware · cube → Lab → Glassware picks the kind and the liquid · drop molecules in to mix',
 };
 function updateHint() {
   let t;
