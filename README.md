@@ -4,6 +4,12 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 
 ## Features
 - Tools: select/move, hand (pan), pen, eraser, line, arrow, rectangle, ellipse, text
+- **Add-ons**: Chemistry, Physics and Handwriting to text are off until you turn them on, so the board starts simple.
+  Press **Add-ons** in the top bar (in TV mode: the puzzle-piece tab in the cube, or hold the board → **Add-ons…**) and
+  flip the switches. Turning one on adds its buttons: Chemistry adds the Lab stamps and Molecules tools (and the Lab tab
+  in TV mode) and the chemistry calculator; Physics adds the pendulum button among the tools; Handwriting adds
+  **To text** and **Train my handwriting…**. Turning one off only hides its buttons and keys: things already on the board
+  keep working, and opening a board that uses an add-on that is off says where to turn it on. The choice is remembered.
 - Color palettes (Default, Markers, Pastel, Neon, Earth, Grayscale, Chalk) + custom picker + **My colors**
 - Per-page background color and pattern (none / dots / grid / lines)
 - Pages strip: add, duplicate, reorder, clear, delete
@@ -89,7 +95,7 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   The liquid takes the indicator's colour (phenolphthalein, methyl orange, methyl red, bromothymol blue, litmus, universal).
   End points are marked on the curve; **Write result** writes the titre calculation (n = c × V, mole ratio, concentration).
   Hold any flask or beaker → **Titration…** to use it.
-- **Physics sandbox** (button **Physics** in the top bar; in TV mode it's in the cube's Tools tab). Draw with the normal tools,
+- **Physics sandbox** (turn on **Physics** in Add-ons, then press the pendulum button among the tools; in TV mode it's in the cube's Tools tab). Draw with the normal tools,
   press **▶ Play**, and the drawing falls, rolls, bounces and swings. **■ Stop** puts everything back; **Keep** leaves things
   where they ended up (Undo puts them back). **Step** moves on 1/30 s; speed ¼× to 2× for slow motion.
   - What moves: rectangles, ellipses (round = a rolling ball), lab stamps and closed pen shapes. Lines and open pen lines are

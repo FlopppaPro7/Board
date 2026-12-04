@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.10.0">
+<link rel="stylesheet" href="styles.css?v=1.11.0">
 </head>
 <body>
 <header id="topbar">
@@ -26,15 +26,16 @@
     <button class="tool" data-tool="rect" title="Rectangle (6)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
     <button class="tool" data-tool="ellipse" title="Ellipse (7)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"/></svg></button>
     <button class="tool" data-tool="text" title="Text (T) — Formula mode turns H2O into H₂O"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
-    <button class="tool" data-tool="stamp" title="Lab stamps: beakers, flasks, burner... (K)"><svg viewBox="0 0 24 24"><path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/></svg></button>
-    <button class="tool" data-tool="mol" title="Molecules / chem select (M): type NH3, then pick atoms out of it"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><circle cx="5" cy="18" r="2.3"/><circle cx="19" cy="18" r="2.3"/><path d="M10.3 10.5l-3.8 5.6 M13.7 10.5l3.8 5.6"/></svg></button>
+    <button class="tool" data-tool="stamp" data-addon="chem" title="Lab stamps: beakers, flasks, burner... (K)"><svg viewBox="0 0 24 24"><path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/></svg></button>
+    <button class="tool" data-tool="mol" data-addon="chem" title="Molecules / chem select (M): type NH3, then pick atoms out of it"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><circle cx="5" cy="18" r="2.3"/><circle cx="19" cy="18" r="2.3"/><path d="M10.3 10.5l-3.8 5.6 M13.7 10.5l3.8 5.6"/></svg></button>
+    <button class="tool" id="physBtn" data-addon="phys" title="Physics: press Play and your drawing falls, rolls, bounces and swings"><svg viewBox="0 0 24 24"><path d="M4 3h16 M12 3l4.2 11"/><circle cx="17" cy="16.6" r="3"/><path d="M6.5 13.5a7 7 0 002.2 4.6" stroke-dasharray="1.5 2.5"/></svg></button>
   </div>
   <div class="group">
     <div class="group" id="histGroup">
       <button class="btn icon" data-cmd="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3"/></svg></button>
       <button class="btn icon" data-cmd="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3"/></svg></button>
     </div>
-    <button class="btn" id="physBtn" title="Physics: press Play and your drawing falls, rolls, bounces and swings">Physics</button>
+    <button class="btn" id="addonBtn" title="Add-ons: turn on Chemistry, Physics and Handwriting"><svg viewBox="4 1 16 22" class="inl"><path d="M10 4a2 2 0 014 0v2h4v4h-2a2 2 0 000 4h2v4h-4v-2a2 2 0 00-4 0v2H6v-4h2a2 2 0 000-4H6V6h4z"/></svg> Add-ons</button>
     <button class="btn" id="bgBtn" title="Page background">Background <span class="sw" id="bgSwatch"></span></button>
     <button class="btn" id="bigBtn" title="TV / touch mode: everything in one small cube you can drag around">TV mode</button>
   </div>
@@ -182,9 +183,10 @@
       <div class="seg" id="cubeTabs">
         <button class="btn small" data-tab="tools">Tools</button>
         <button class="btn small" data-tab="color">Style</button>
-        <button class="btn small" data-tab="lab">Lab</button>
+        <button class="btn small" data-tab="lab" data-addon="chem">Lab</button>
         <button class="btn small" data-tab="page">Pages</button>
         <button class="btn small" data-tab="file">File</button>
+        <button class="btn small icon" data-tab="addons" title="Add-ons: turn on Chemistry, Physics and Handwriting"><svg viewBox="4 1 16 22"><path d="M10 4a2 2 0 014 0v2h4v4h-2a2 2 0 000 4h2v4h-4v-2a2 2 0 00-4 0v2H6v-4h2a2 2 0 000-4H6V6h4z"/></svg></button>
         <button class="btn small icon" id="cubePin" title="Keep open: the cube stays open while you draw"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4z M12 13v8"/></svg></button>
       </div>
       <div class="cubeTab" data-tab="tools"></div>
@@ -197,6 +199,7 @@
       </div>
       <div class="cubeTab" data-tab="page"></div>
       <div class="cubeTab" data-tab="file"></div>
+      <div class="cubeTab" data-tab="addons"></div>
       <div id="cubeGrip" title="Drag to resize"></div>
     </div>
   </div>
@@ -223,6 +226,13 @@
   <button class="btn small wide" id="bgAll">Use on all pages</button>
 </div>
 
+<div id="addonPop" class="popover" hidden>
+  <div id="addonList">
+    <div class="addonHead"><b>Add-ons</b><span class="tiny">Turn on what you need; its buttons appear.</span></div>
+    <div id="addonRows"></div>
+    <div class="tiny addonNote">Turning one off only hides its buttons: things already on the board keep working.</div>
+  </div>
+</div>
 <div id="menu" class="menu" hidden></div>
 <div id="calcPop" class="popover" hidden>
   <div id="calcHead"><b>Chemistry calculator</b><button class="btn icon" id="calcClose" title="Close">✕</button></div>
@@ -285,15 +295,15 @@
   <div id="physSel"></div>
 </div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.10.0"></script>
-<script src="molecule.js?v=1.10.0"></script>
-<script src="inknet-weights.js?v=1.10.0"></script>
-<script src="inknet.js?v=1.10.0"></script>
-<script src="ink.js?v=1.10.0"></script>
-<script src="react.js?v=1.10.0"></script>
-<script src="calc.js?v=1.10.0"></script>
-<script src="physics.js?v=1.10.0"></script>
-<script src="fx.js?v=1.10.0"></script>
-<script src="app.js?v=1.10.0"></script>
+<script src="chem.js?v=1.11.0"></script>
+<script src="molecule.js?v=1.11.0"></script>
+<script src="inknet-weights.js?v=1.11.0"></script>
+<script src="inknet.js?v=1.11.0"></script>
+<script src="ink.js?v=1.11.0"></script>
+<script src="react.js?v=1.11.0"></script>
+<script src="calc.js?v=1.11.0"></script>
+<script src="physics.js?v=1.11.0"></script>
+<script src="fx.js?v=1.11.0"></script>
+<script src="app.js?v=1.11.0"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -52,10 +52,20 @@ let stampKind = Chem.STAMPS[prefs.stampKind] ? prefs.stampKind : 'beaker';
 let molStyle = ['letters', 'colors', 'balls'].includes(prefs.molStyle) ? prefs.molStyle : 'letters';
 let molLP = prefs.molLP === true;                          // show lone pairs (Lewis dots) on new molecules
 let molElemMode = prefs.molElemMode === 'change' ? 'change' : 'add';
+// add-ons: parts of Board that are off until the user turns them on (Add-ons button, or the cube's Add-ons tab)
+const ADDONS = [
+  { id: 'chem', name: 'Chemistry', desc: 'Lab glassware and burner, molecules, reactions and the chemistry calculator',
+    icon: '<path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/>' },
+  { id: 'phys', name: 'Physics', desc: 'Press Play and your drawing falls, rolls, bounces and swings',
+    icon: '<path d="M4 3h16 M12 3l4.2 11"/><circle cx="17" cy="16.6" r="3"/>' },
+  { id: 'ink', name: 'Handwriting to text', desc: 'Turn written formulas and words into text, and train it on your writing',
+    icon: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 20h6"/>' },
+];
+const addons = Object.assign({ chem: false, phys: false, ink: false }, prefs.addons && typeof prefs.addons === 'object' ? prefs.addons : {});
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      formula: formulaOn, stampKind, molStyle, molLP, molElemMode, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
+      formula: formulaOn, stampKind, molStyle, molLP, molElemMode, addons, addonsHint: true, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -79,7 +89,7 @@ let hoverId = null;
 let longPress = null;
 let suppressMenu = false;
 let cubePos = prefs.cube && isFinite(prefs.cube.x) ? { x: +prefs.cube.x, y: +prefs.cube.y } : { x: 12, y: 12 };
-let cubeTab = ['tools', 'color', 'lab', 'page', 'file'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
+let cubeTab = ['tools', 'color', 'lab', 'page', 'file', 'addons'].includes(prefs.cubeTab) ? prefs.cubeTab : 'tools';
 let cubeSize = prefs.cubeSize && isFinite(prefs.cubeSize.w) ? { w: +prefs.cubeSize.w, h: isFinite(prefs.cubeSize.h) ? +prefs.cubeSize.h : 0 } : null;
 let cubePinned = prefs.cubePinned === true;
 let tvMode = false;         // TV / touch mode: UI in the floating cube, finger-sized hit areas
@@ -459,8 +469,9 @@ function selectionChanged() {
   const one = selection.size === 1 && tool === 'select' ? selectedObjs()[0] : null;
   const sel = tool === 'select' ? selectedObjs() : [];
   const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : isBurner(one) ? ['Burner ▾', 'Light it, turn it off, blue or yellow flame'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)']
-    : one && one.type === 'text' ? (textItems(one).length ? ['Chem ▾', 'Balance, fix the reading, molecule…'] : ['Molecule', 'Turn this formula into a molecule'])
-    : sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into formula text'] : null;
+    : one && one.type === 'text' ? (textItems(one).length ? [addons.chem ? 'Chem ▾' : 'Text ▾', addons.chem ? 'Balance, fix the reading, molecule…' : 'Fix the reading, back to handwriting']
+      : addons.chem ? ['Molecule', 'Turn this formula into a molecule'] : null)
+    : addons.ink && sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into formula text'] : null;
   $('#selCtx').hidden = !ctx;
   if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
   if (tvMode && isContainer(one)) setLabSub('mol');
@@ -915,7 +926,7 @@ function endPointer(e) {
         chemSelChanged();
         // handwriting the box covers turns into text
         const ink = page().objects.filter(o => { if (o.type !== 'stroke') return false; const b = boundsOf([o]); return b.x0 >= ax && b.x1 <= bx && b.y0 >= ay && b.y1 <= by; });
-        if (ink.length) inkToText(ink);
+        if (ink.length && addons.ink) inkToText(ink);
         break;
       }
       if (d.text) { textToMolecules(d.text); break; }
@@ -1442,20 +1453,21 @@ function statesFor(o) {
 function textItems(o) {
   const items = [];
   let b = null;
-  try { b = Rx.balance(o.text); } catch { b = null; }
+  if (addons.chem) try { b = Rx.balance(o.text); } catch { b = null; }
   if (b && b.changed) items.push({ label: 'Balance the equation', fn: () => balanceText(o) });
-  const isEq = /->|→|<=>|⇌|<->|↔/.test(o.text);
+  const isEq = addons.chem && /->|→|<=>|⇌|<->|↔/.test(o.text);
   if (isEq) {
     items.push({ label: 'Net ionic equation', fn: () => netIonicText(o) });
     items.push({ label: 'Amounts (moles, limiting reagent)…', fn: () => openCalc('amounts', { eq: o.text, src: o }) });
     if (/<=>|⇌/.test(o.text)) items.push({ label: 'Equilibrium constant K…', fn: () => openCalc('k', { eq: o.text, src: o }) });
   }
-  const st = statesFor(o);
+  const st = addons.chem && statesFor(o);
   if (st) items.push({ label: 'Add states (s) (l) (g) (aq)', fn: () => { pushUndo(); o.text = st.text; o.chem = true; touch(); toast('States: ' + Chem.formatChem(st.text), 4000); } });
   if (o.ink) {
     items.push({ label: 'Fix the reading (it learns)', fn: () => { if (tool !== 'select') setTool('select'); setSelection([o.id]); startTextEdit(o, false); } });
     if (o.text === o.ink.read) for (const alt of o.ink.alts || []) items.push({ label: 'Read as ' + Chem.formatChem(alt), fn: () => { pushUndo(); const n = learnFromText(o, alt); o.text = alt; touch(); if (n) toast('Learned ' + n + ' of your characters'); } });
-    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) }, { label: 'Train my handwriting…', fn: openTraining });
+    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) });
+    if (addons.ink) items.push({ label: 'Train my handwriting…', fn: openTraining });
   }
   return items;
 }
@@ -2206,7 +2218,7 @@ function showMenu(x, y, items) {
   m.style.left = clamp(x, 4, innerWidth - r.width - 4) + 'px';
   m.style.top = clamp(y, 4, innerHeight - r.height - 4) + 'px';
 }
-function hideMenus() { $('#menu').hidden = true; $('#bgPop').hidden = true; }
+function hideMenus() { $('#menu').hidden = true; $('#bgPop').hidden = true; $('#addonPop').hidden = true; }
 function openCanvasMenu(cx, cy) {
   const wx = mouse.wx, wy = mouse.wy;
   if (tool === 'mol') { molMenu(cx, cy, wx, wy); return; }
@@ -2220,9 +2232,9 @@ function openCanvasMenu(cx, cy) {
   if (isContainer(one)) items.push(...containerItems(one, cx, cy), '-');
   else if (isBurner(one)) items.push(...burnerItems(one), '-');
   else if (one && one.type === 'mol') items.push({ label: 'Pick atoms (chem select)', fn: () => enterChem(one, wx, wy) }, { label: 'Write its formula', fn: () => { pushUndo(); formulaTextFor(one); touch(); } }, '-');
-  else if (one && one.type === 'text') items.push(...textItems(one), { label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
+  else if (one && one.type === 'text') items.push(...textItems(one), ...(addons.chem ? [{ label: 'Make molecule', fn: () => textToMolecules(one) }] : []), '-');
   const inkSel = selectedObjs().filter(o => o.type === 'stroke');
-  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, { label: 'Train my handwriting…', fn: openTraining }, '-');
+  if (inkSel.length && addons.ink) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, { label: 'Train my handwriting…', fn: openTraining }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
     { label: 'Bring to front', fn: () => reorderSelection(true) },
@@ -2232,14 +2244,15 @@ function openCanvasMenu(cx, cy) {
   items.push(
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
-    { label: 'Chemistry calculator…', fn: () => openCalc() },
-    { label: 'Train my handwriting…', fn: openTraining },
-    { label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) },
-    { label: 'Zoom to fit', fn: fitView });
+    ...(addons.chem ? [{ label: 'Chemistry calculator…', fn: () => openCalc() }] : []),
+    ...(addons.ink ? [{ label: 'Train my handwriting…', fn: openTraining }] : []),
+    ...(addons.phys ? [{ label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) }] : []),
+    { label: 'Zoom to fit', fn: fitView },
+    { label: 'Add-ons…', fn: openAddons });
   showMenu(cx, cy, items);
 }
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('#menu, #bgPop, #bgBtn')) hideMenus();
+  if (!e.target.closest('#menu, #bgPop, #bgBtn, #addonPop, #addonBtn')) hideMenus();
   if (!molInput.hidden && e.target !== molInput && e.target !== canvas) closeMolInput(true);
 }, true);
 
@@ -2254,7 +2267,7 @@ function setTool(t) {
     setLabSub(t === 'mol' ? 'mol' : 'glass');
     if (changed) toast(TV_HINTS[t], 5000);
   }
-  $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $$('.tool[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t !== 'select' && selection.size) selection.clear();
   if (t !== 'mol') { chemSel.atoms.clear(); chemSel.bonds.clear(); closeMolInput(false); }
   hoverId = null; chemHover = null;
@@ -2418,7 +2431,7 @@ function setFill(f) {
   }
 }
 $$('[data-fill]').forEach(b => b.addEventListener('click', () => setFill(b.dataset.fill)));
-$$('.tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$$('.tool[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
 // ---------------------------------------------------------------- background
 function updateBgUI() {
@@ -2589,7 +2602,7 @@ function loadText(text, name, handle) {
     current = clamp(d.current | 0, 0, pages.length - 1);
     fileHandle = handle || null; fileName = name;
     undoStack = []; redoStack = []; selection.clear(); dirty = false;
-    structureChanged(); updateTitle(); toast('Opened ' + name);
+    structureChanged(); updateTitle(); toast('Opened ' + name); hintAddons();
   } catch (e) { toast('Could not open: ' + e.message); }
 }
 async function openFile() {
@@ -3636,7 +3649,7 @@ $('#bigBtn').addEventListener('click', () => setTV(!tvMode));
 // ---------------------------------------------------------------- TV mode: the floating cube
 // The normal toolbar pieces are moved (not copied) into the cube's tabs, so every button keeps working.
 const cube = $('#cube'), cubeBtn = $('#cubeBtn'), cubePanel = $('#cubePanel');
-const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox', '#physBtn'], color: ['#sidepanel'], lab: ['#molPanel', '#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
+const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], lab: ['#molPanel', '#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'], addons: ['#addonList'] };
 const moved = [];   // [element, oldParent, oldNextSibling] in move order
 function setTV(on) {
   finishInteractions(); hideMenus();
@@ -3699,9 +3712,9 @@ $('#selCtx').addEventListener('click', e => {
   } else if (one.type === 'mol') enterChem(one, b.x - 1e6, b.y - 1e6);
   else if (one.type === 'text') {
     const items = textItems(one);
-    if (!items.length) { textToMolecules(one); return; }
+    if (!items.length) { if (addons.chem) textToMolecules(one); return; }
     const r = e.currentTarget.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 6, items.concat('-', { label: 'Make molecule', fn: () => textToMolecules(one) }));
+    showMenu(r.left, r.bottom + 6, addons.chem ? items.concat('-', { label: 'Make molecule', fn: () => textToMolecules(one) }) : items);
   }
 });
 function applyCubeSize() {
@@ -3823,7 +3836,7 @@ addEventListener('keydown', e => {
     const sk = sizeKey(); toolSize[sk] = clamp(Math.round(toolSize[sk] * (k === ']' ? 1.2 : 1 / 1.2)) + (k === ']' ? 1 : 0), 1, 200);
     syncSizeUI(); savePrefs(); requestRender(); return;
   }
-  if (TOOL_KEYS[k] && !e.altKey) setTool(TOOL_KEYS[k]);
+  if (TOOL_KEYS[k] && !e.altKey && toolAllowed(TOOL_KEYS[k])) setTool(TOOL_KEYS[k]);
 });
 addEventListener('keyup', e => { if (modal && e.key === 'Control') { modal.ctrl = false; updateModal(); } });
 
@@ -3859,6 +3872,70 @@ function toast(msg, ms = 1800) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// ---------------------------------------------------------------- add-ons
+// Chemistry, Physics and Handwriting to text are off until turned on. Off only hides their buttons, menu entries and
+// keys (body class addon-<id>, and data-addon="<id>" on the buttons): things already on the board keep working.
+const ADDON_TOOLS = { stamp: 'chem', mol: 'chem' };
+const toolAllowed = t => !ADDON_TOOLS[t] || addons[ADDON_TOOLS[t]];
+function applyAddons() {
+  for (const a of ADDONS) document.body.classList.toggle('addon-' + a.id, !!addons[a.id]);
+  buildAddonRows();
+}
+function buildAddonRows() {
+  const box = $('#addonRows');
+  box.innerHTML = '';
+  for (const a of ADDONS) {
+    const row = document.createElement('div');
+    row.className = 'addonRow' + (addons[a.id] ? ' on' : '');
+    row.dataset.addonRow = a.id;
+    row.innerHTML = `<span class="ico"><svg viewBox="0 0 24 24">${a.icon}</svg></span><span><b></b><span class="desc"></span></span>`;
+    row.querySelector('b').textContent = a.name;
+    row.querySelector('.desc').textContent = a.desc;
+    const sw = document.createElement('button');
+    sw.className = 'switch' + (addons[a.id] ? ' on' : '');
+    sw.title = (addons[a.id] ? 'Turn off ' : 'Turn on ') + a.name;
+    sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(!!addons[a.id])); sw.setAttribute('aria-label', a.name);
+    sw.addEventListener('click', () => setAddon(a.id, !addons[a.id]));
+    row.append(sw);
+    box.append(row);
+  }
+}
+function setAddon(id, on) {
+  addons[id] = !!on;
+  if (!on) {
+    if (id === 'chem') {
+      if (ADDON_TOOLS[tool] === 'chem') setTool('select');
+      if (cubeTab === 'lab') setCubeTab('tools');
+      $('#calcPop').hidden = true;
+    }
+    if (id === 'phys' && phys.on) physShow(false);
+  }
+  applyAddons();
+  selectionChanged(); updateHint();
+  if (tvMode) placeCube();
+  savePrefs();
+  const a = ADDONS.find(x => x.id === id);
+  toast(a.name + (on ? ' is on' + (id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : ': hold your writing → To text') : ' is off'), 3500);
+}
+function openAddons() {
+  hideMenus();
+  if (tvMode) { setCubeTab('addons'); openCube(); return; }
+  const pop = $('#addonPop'), r = $('#addonBtn').getBoundingClientRect();
+  pop.hidden = false;
+  const pr = pop.getBoundingClientRect();
+  pop.style.left = clamp(r.right - pr.width, 4, innerWidth - pr.width - 4) + 'px';
+  pop.style.top = (r.bottom + 6) + 'px';
+}
+$('#addonBtn').addEventListener('click', () => { if (!$('#addonPop').hidden) { $('#addonPop').hidden = true; return; } openAddons(); });
+/** a board that uses an add-on that is off: say where to turn it on */
+function hintAddons() {
+  const objs = pages.flatMap(p => p.objects);
+  const need = [];
+  if (!addons.chem && objs.some(o => o.type === 'mol' || o.type === 'stamp')) need.push('Chemistry');
+  if (!addons.phys && (pages.some(p => p.phys) || objs.some(o => o.ph))) need.push('Physics');
+  if (need.length) setTimeout(() => toast('This board uses ' + need.join(' and ') + ': turn ' + (need.length > 1 ? 'them' : 'it') + ' on in Add-ons', 5000), 1200);
+}
+
 // ---------------------------------------------------------------- boot
 function resize() {
   dpr = window.devicePixelRatio || 1;
@@ -3876,6 +3953,7 @@ buildStampGrid();
 buildMolPanel();
 buildPhysPanel();
 setFill(fillMode);
+applyAddons();
 setTool('pen');
 // TV mode: remembered choice, otherwise on for touch-first screens
 const reopenCube = cubePinned && prefs.cubeWasOpen === true;
@@ -3888,4 +3966,6 @@ if (typeof prefs.tv === 'boolean' ? prefs.tv : matchMedia('(pointer: coarse)').m
 structureChanged();
 updateTitle();
 console.log('Board ' + APP_VERSION);
+// Chemistry, Physics and Handwriting used to be always there: tell people once where they went
+if (!prefs.addonsHint) { savePrefs(); setTimeout(() => toast('Chemistry, Physics and Handwriting are now add-ons: turn them on in Add-ons' + (tvMode ? ' (the puzzle piece in the cube)' : ''), 6000), 800); }
 })();
