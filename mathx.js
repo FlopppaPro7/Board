@@ -249,7 +249,8 @@ function ev(n, env) {
 }
 
 // ------------------------------------------------------------ showing an answer
-const SUP_CH = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '-': '⁻', '.': '·' };
+const SUP_CH = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '-': '⁻', '−': '⁻', '.': '·' };
+const supOf = n => [...String(n)].map(c => SUP_CH[c] || c).join('');
 function fmtNum(x, sig = 6) {
   if (!Number.isFinite(x)) return x > 0 ? '∞' : x < 0 ? '−∞' : '?';
   if (x === 0) return '0';
@@ -257,8 +258,8 @@ function fmtNum(x, sig = 6) {
   if (ax >= 1e9 || ax < 1e-4) {
     const e = Math.floor(Math.log10(ax)); let m = x / Math.pow(10, e);
     let ms = String(parseFloat(m.toPrecision(Math.min(sig, 4))));
-    if (Math.abs(parseFloat(ms)) >= 10) { ms = String(parseFloat((m / 10).toPrecision(4))); return ms.replace('-', '−') + ' × 10^' + String(e + 1).replace('-', '−'); }
-    return ms.replace('-', '−') + ' × 10^' + String(e).replace('-', '−');
+    if (Math.abs(parseFloat(ms)) >= 10) { ms = String(parseFloat((m / 10).toPrecision(4))); return ms.replace('-', '−') + ' × 10' + supOf(e + 1); }
+    return ms.replace('-', '−') + ' × 10' + supOf(e);
   }
   let s = String(parseFloat(x.toPrecision(sig)));
   if (/e/.test(s)) s = x.toFixed(Math.max(0, sig - 1 - Math.floor(Math.log10(ax))));
@@ -267,7 +268,7 @@ function fmtNum(x, sig = 6) {
 function unitText(u, d) {
   const names = Object.entries(u).filter(([, p]) => Math.abs(p) > 1e-9);
   if (!names.length) return d && !isPlain({ d }) ? siText(d) : '';
-  const pw = (n, p) => n + (Math.abs(p - 1) < 1e-9 ? '' : '^' + fmtNum(p).replace('−', '-'));
+  const pw = (n, p) => n + (Math.abs(p - 1) < 1e-9 ? '' : supOf(fmtNum(p).replace('−', '-')));
   const pos = names.filter(([, p]) => p > 0), neg = names.filter(([, p]) => p < 0);
   let s = pos.map(([n, p]) => pw(n, p)).join('·') || '1';
   if (neg.length) s += '/' + (neg.length > 1 ? '(' + neg.map(([n, p]) => pw(n, -p)).join('·') + ')' : pw(neg[0][0], -neg[0][1]));
