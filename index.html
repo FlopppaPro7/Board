@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.6.0">
+<link rel="stylesheet" href="styles.css?v=1.7.0">
 </head>
 <body>
 <header id="topbar">
@@ -34,6 +34,7 @@
       <button class="btn icon" data-cmd="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3"/></svg></button>
       <button class="btn icon" data-cmd="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3"/></svg></button>
     </div>
+    <button class="btn" id="physBtn" title="Physics: press Play and your drawing falls, rolls, bounces and swings">Physics</button>
     <button class="btn" id="bgBtn" title="Page background">Background <span class="sw" id="bgSwatch"></span></button>
     <button class="btn" id="bigBtn" title="TV / touch mode: everything in one small cube you can drag around">TV mode</button>
   </div>
@@ -156,6 +157,18 @@
     <button class="btn" data-tit="write" title="Write the result and the calculation on the board">Write result</button>
     <button class="btn icon" data-tit="close" title="Hide the titration controls (select the flask to get them back)">✕</button>
   </div>
+  <div id="physbar" hidden>
+    <button class="btn" id="physPlay" title="Play / pause (Space)">▶ Play</button>
+    <button class="btn" id="physStepBtn" title="One small step (1/30 s)">Step</button>
+    <button class="btn" id="physStop" title="Stop and put everything back where it was (Esc)">■ Stop</button>
+    <button class="btn" id="physKeep" title="Stop and leave things where they are now (Undo puts them back)">Keep</button>
+    <select id="physSpeed" title="Speed: slow motion helps you see what happens">
+      <option value="0.25">¼× speed</option><option value="0.5">½× speed</option><option value="1">1× speed</option><option value="2">2× speed</option>
+    </select>
+    <span id="physInfo"></span>
+    <button class="btn" id="physMore" title="Physics settings, connectors and ready-made set-ups">Settings</button>
+    <button class="btn icon" id="physOff" title="Leave physics">✕</button>
+  </div>
   <div id="toast"></div>
 
   <div id="cube" hidden>
@@ -219,12 +232,60 @@
   <div id="calcOut"></div>
   <div class="seg" id="calcActs"><button class="btn small" id="calcWrite" title="Write the working on the board as formula text">Write on board</button></div>
 </div>
+ <div id="physPop" class="popover" hidden>
+  <div id="physHead"><b>Physics</b><button class="btn icon" id="physClose" title="Close (the Physics bar stays)">✕</button></div>
+  <div class="label">Ready-made set-ups</div>
+  <select id="physPreset" title="Opens on a new page if this one has things on it"></select>
+  <div class="label">Connect things <span class="tiny">pick one, then tap the board</span></div>
+  <div class="seg" id="physJoints">
+    <button class="btn small" data-joint="rod" title="Rod: keeps two points the same distance apart">Rod</button>
+    <button class="btn small" data-joint="rope" title="Rope: pulls, but can go slack">Rope</button>
+    <button class="btn small" data-joint="spring" title="Spring: stretches and bounces back">Spring</button>
+  </div>
+  <div class="seg" id="physJoints2">
+    <button class="btn small" data-joint="pin" title="Hinge: a pin where two things meet; they can turn">Hinge</button>
+    <button class="btn small" data-joint="weld" title="Weld: glues two things together">Weld</button>
+    <button class="btn small" data-joint="motor" title="Motor: a hinge that turns by itself (wheels!)">Motor</button>
+  </div>
+  <div class="label">Gravity</div>
+  <div class="seg" id="physG">
+    <button class="btn small" data-g="earth" title="9.8 m/s²">Earth</button>
+    <button class="btn small" data-g="moon" title="1.6 m/s²">Moon</button>
+    <button class="btn small" data-g="mars" title="3.7 m/s²">Mars</button>
+    <button class="btn small" data-g="jupiter" title="24.8 m/s²">Jupiter</button>
+    <button class="btn small" data-g="zero" title="Floating in space">None</button>
+  </div>
+  <div class="label">Air resistance</div>
+  <div class="seg" id="physAir">
+    <button class="btn small" data-air="off">Off</button>
+    <button class="btn small" data-air="low">Low</button>
+    <button class="btn small" data-air="high">High</button>
+  </div>
+  <div class="seg">
+    <button class="btn small" id="physFloor" title="A floor along the hatched line">Floor</button>
+    <button class="btn small" id="physFloorHere" title="Put the floor at the bottom of the screen">Floor here</button>
+    <button class="btn small" id="physWalls" title="Walls at the left and right of the screen">Walls</button>
+  </div>
+  <div class="label">Show</div>
+  <div class="seg" id="physShow">
+    <button class="btn small" data-show="vel" title="Velocity arrows (green)">Speed</button>
+    <button class="btn small" data-show="force" title="Forces on the picked thing: weight, normal, friction, tension">Forces</button>
+    <button class="btn small" data-show="trail" title="Dotted path behind moving things">Trails</button>
+    <button class="btn small" data-show="values" title="Mass, speed, height, energy and momentum of the picked thing">Numbers</button>
+  </div>
+  <div class="seg">
+    <button class="btn small" id="physGraph" title="Graph of height and speed against time for the picked thing">Graph: motion</button>
+    <button class="btn small" id="physGraphE" title="Graph of kinetic, potential and total energy">Graph: energy</button>
+  </div>
+  <div id="physSel"></div>
+</div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.6.0"></script>
-<script src="molecule.js?v=1.6.0"></script>
-<script src="ink.js?v=1.6.0"></script>
-<script src="react.js?v=1.6.0"></script>
-<script src="calc.js?v=1.6.0"></script>
-<script src="app.js?v=1.6.0"></script>
+<script src="chem.js?v=1.7.0"></script>
+<script src="molecule.js?v=1.7.0"></script>
+<script src="ink.js?v=1.7.0"></script>
+<script src="react.js?v=1.7.0"></script>
+<script src="calc.js?v=1.7.0"></script>
+<script src="physics.js?v=1.7.0"></script>
+<script src="app.js?v=1.7.0"></script>
 </body>
 </html>
