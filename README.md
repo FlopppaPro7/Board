@@ -11,6 +11,23 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 - **Chemistry**: Formula text (`H2O` → H₂O, `Fe^3+` / `Fe3+` → Fe³⁺, `->` → →, `<=>` → ⇌, `x^2` → x², `\Delta` → Δ, `CuSO4.5H2O` → CuSO₄·5H₂O)
   and Lab stamps (beaker, conical & round-bottom flask, test tube, measuring cylinder, funnel, Bunsen burner, burette,
   thermometer, retort stand, tripod, petri dish). Fill Light/Solid pours liquid in the current color.
+- **Molecules / chem select** (Molecule tool, key **M**): tap the board and type a formula — `NH3`, `CH3COOH`, `C2H5OH`,
+  `H2SO4`, `CO3^2-`, `NaCl`, `CuSO4.5H2O`, names like `water` or `baking soda`, even phone typing like `Ch3cooh`.
+  It is drawn as a displayed formula: every atom and bond is its own piece. Already wrote `NH3` with the Text tool?
+  Tap it with the Molecule tool and it turns into the molecule.
+  - Tap an atom or bond to pick it, drag to move it, box-drag to pick several, double-tap = whole molecule
+  - **Take out** pulls the picked atoms out into their own piece (its hydrogens come along)
+  - Tap a picked bond again: single → double → triple. Pick two atoms + a bond button to join them (even across molecules)
+  - Element buttons add a bonded atom (or **Change** the picked atoms), − / + charge, +H fills up hydrogens, −H removes them, Tidy redraws
+  - Looks: Letters, Colors (element colours), Balls (ball-and-stick), Lone pairs (Lewis dots). Panel shows formula + molar mass
+  - Equations work too: `N2 + 3H2 -> 2NH3` builds the molecules in a row
+- **Mixing in glassware**: drop a molecule (or a formula text) into a beaker, flask or test tube and it reacts. The steps are
+  written under it, e.g. `CH3COOH + H2O ⇌ CH3COO⁻ + H3O⁺`. Glassware with liquid in it counts as water.
+  Acids/bases in water (strong and weak), neutralisation, salts dissolving into ions, precipitates (AgCl, Cu(OH)₂, PbI₂...),
+  fizzing gases (CO₂, H₂, NH₃), metals with acid / water, displacement (Fe + Cu²⁺), burning, limewater test.
+  Coloured ions tint the liquid (Cu²⁺ blue), solids settle at the bottom, gases bubble. Hold the glassware for:
+  put a substance in, what is inside, universal indicator (pH colour), pour out as molecules, empty.
+  With the glassware selected, the formula buttons in the panel put that substance straight in.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Color / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it
@@ -25,10 +42,10 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 ## Keyboard (Blender-style)
 | Key | Action |
 | --- | --- |
-| V P E L T H, 1–8 | tools |
+| V P E L T H K M, 1–9, 0 | tools (K lab stamps, M molecules) |
 | G / S / R | move / scale / rotate selection (X/Y lock axis, Ctrl snaps, click/Enter confirm, Esc/right-click cancel) |
 | Shift+D | duplicate and move |
-| X / Delete | delete |
+| X / Delete | delete (in the Molecule tool: the picked atoms / bonds) |
 | A / Alt+A | select all / none |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | Ctrl+C / Ctrl+V | copy / paste |

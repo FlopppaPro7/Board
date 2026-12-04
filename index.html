@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.3.0">
+<link rel="stylesheet" href="styles.css?v=1.4.0">
 </head>
 <body>
 <header id="topbar">
@@ -27,6 +27,7 @@
     <button class="tool" data-tool="ellipse" title="Ellipse (7)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"/></svg></button>
     <button class="tool" data-tool="text" title="Text (T) — Formula mode turns H2O into H₂O"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2 M12 4v16 M9 20h6"/></svg></button>
     <button class="tool" data-tool="stamp" title="Lab stamps: beakers, flasks, burner... (K)"><svg viewBox="0 0 24 24"><path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/></svg></button>
+    <button class="tool" data-tool="mol" title="Molecules / chem select (M): type NH3, then pick atoms out of it"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><circle cx="5" cy="18" r="2.3"/><circle cx="19" cy="18" r="2.3"/><path d="M10.3 10.5l-3.8 5.6 M13.7 10.5l3.8 5.6"/></svg></button>
   </div>
   <div class="group">
     <div class="group" id="histGroup">
@@ -72,6 +73,40 @@
       <div class="label">Lab stamps <span class="tiny">tap one, then tap the board</span></div>
       <div id="stampGrid"></div>
     </div>
+    <div id="molPanel">
+      <div class="label">Molecules</div>
+      <div class="row"><input id="molFormula" type="text" placeholder="NH3, CH3COOH, water…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn small" id="molBuild">Build</button></div>
+      <div id="molQuick"></div>
+      <div id="molInfo" class="tiny"></div>
+      <div class="label">Atoms
+        <span class="seg mini"><button class="btn small" data-elmode="add" title="Element buttons add a new atom bonded to the picked one">Add</button><button class="btn small" data-elmode="change" title="Element buttons change the picked atoms">Change</button></span>
+      </div>
+      <div id="molElems"></div>
+      <div class="label">Bond · charge</div>
+      <div class="seg">
+        <button class="btn small" data-bond="1" title="Single bond (pick a bond, or two atoms to join)">—</button>
+        <button class="btn small" data-bond="2" title="Double bond">=</button>
+        <button class="btn small" data-bond="3" title="Triple bond">≡</button>
+        <button class="btn small" data-charge="-1" title="Charge −">−</button>
+        <button class="btn small" data-charge="1" title="Charge +">+</button>
+      </div>
+      <div class="seg">
+        <button class="btn small" data-molcmd="addh" title="Fill every atom up with hydrogens">+H</button>
+        <button class="btn small" data-molcmd="removeh" title="Remove the hydrogens">−H</button>
+        <button class="btn small" data-molcmd="tidy" title="Redraw it neatly">Tidy</button>
+      </div>
+      <div class="seg">
+        <button class="btn small" data-molcmd="takeout" title="Pull the picked atoms out into their own piece">Take out</button>
+        <button class="btn small" data-molcmd="formula" title="Write the formula under it">Formula</button>
+      </div>
+      <div class="label">Look</div>
+      <div class="seg">
+        <button class="btn small" data-molstyle="letters">Letters</button>
+        <button class="btn small" data-molstyle="colors">Colors</button>
+        <button class="btn small" data-molstyle="balls">Balls</button>
+      </div>
+      <button class="btn small wide" id="molLP" title="Show lone pairs as dots (Lewis structure)">Lone pairs (dots)</button>
+    </div>
   </aside>
 
   <div id="selbar" hidden>
@@ -80,6 +115,14 @@
     <button class="btn" data-cmd="back" title="Send to back">Back</button>
     <button class="btn danger" data-cmd="delete" title="Delete (X / Del)">Delete</button>
   </div>
+
+  <div id="molbar" hidden>
+    <button class="btn" data-molcmd="takeout" title="Pull the picked atoms out into their own piece">Take out</button>
+    <button class="btn" data-molcmd="whole" title="Pick the whole molecule">Whole</button>
+    <button class="btn" data-molcmd="addh" title="Fill up with hydrogens">+H</button>
+    <button class="btn danger" data-molcmd="delete" title="Delete picked atoms / bonds (X / Del)">Delete</button>
+  </div>
+  <input id="molInput" type="text" hidden autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
 
   <div id="hint"></div>
   <div id="zoomBox">
@@ -134,7 +177,9 @@
 
 <div id="menu" class="menu" hidden></div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.3.0"></script>
-<script src="app.js?v=1.3.0"></script>
+<script src="chem.js?v=1.4.0"></script>
+<script src="molecule.js?v=1.4.0"></script>
+<script src="react.js?v=1.4.0"></script>
+<script src="app.js?v=1.4.0"></script>
 </body>
 </html>

@@ -276,6 +276,33 @@ button, select, input { touch-action: manipulation; }
   pointer-events: none;
 }
 
+/* ---------- molecules / chem select ---------- */
+#molPanel[hidden], #molbar[hidden], #molInput[hidden] { display: none; }
+#cube #molPanel[hidden] { display: flex; }   /* always shown in the cube's Lab tab */
+#molPanel { display: flex; flex-direction: column; gap: 6px; }
+#molPanel .row input { flex: 1; min-width: 0; height: calc(var(--btn) * 0.82); font: inherit; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; user-select: text; -webkit-user-select: text; }
+#molQuick { display: flex; flex-wrap: wrap; gap: 4px; }
+#molQuick .chip { flex: 0 0 auto; padding: 0 6px; min-width: 0; }
+#molInfo { white-space: pre-line; color: var(--text); }
+#molElems { display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 3px; }
+#molElems .btn { padding: 0; min-width: 0; font-weight: 600; }
+.seg.mini { gap: 2px; }
+.seg.mini .btn { height: 22px; font-size: 0.85em; padding: 0 6px; flex: 0 0 auto; }
+#molbar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 5px; padding: 6px;
+  background: var(--ui); border: 1px solid var(--line); border-radius: 8px; z-index: 4;
+}
+#molInput {
+  position: absolute; z-index: 7; width: 250px; height: 40px; padding: 0 10px;
+  font: 18px "Segoe UI", system-ui, sans-serif;
+  border: 2px solid var(--accent); border-radius: 8px; outline: none;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+  user-select: text; -webkit-user-select: text;
+}
+#cube #molQuick .chip, #cube #molElems .btn { height: 38px; }
+#cube #molbar { top: 10px; }
+
 /* ---------- TV / touch mode: everything lives in one draggable cube ---------- */
 body.tv { grid-template-rows: 1fr; }
 body.tv #topbar, body.tv #hint { display: none; }
