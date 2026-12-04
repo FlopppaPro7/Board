@@ -398,5 +398,52 @@ function addStates(text) {
   return { text: out, added };
 }
 
-window.BoardReact = { mix, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf };
+// ------------------------------------------------------------ net ionic equation
+const STRONG_ACID_IONS = { HCl: [['H^+', 1], ['Cl^-', 1]], HBr: [['H^+', 1], ['Br^-', 1]], HI: [['H^+', 1], ['I^-', 1]],
+  HNO3: [['H^+', 1], ['NO3^-', 1]], HClO4: [['H^+', 1], ['ClO4^-', 1]], H2SO4: [['H^+', 2], ['SO4^2-', 1]] };
+/** "AgNO3 + NaCl -> AgCl + NaNO3" -> { full, net, spectators } (balances and adds states first if needed) */
+function netIonic(text) {
+  let t = text;
+  try { const b = balance(t); if (b && b.changed) t = b.text; } catch { /* as written */ }
+  t = addStates(t).text;
+  const parts = M.splitEquation(t);
+  const arrow = parts.find(p => p.op && p.op !== '+');
+  if (!arrow) throw new Error('Write a whole equation with an arrow');
+  const sides = [[], []];
+  let side = 0;
+  for (const p of parts) {
+    if (p.op) { if (p.op !== '+') side = 1; continue; }
+    const m = p.s.match(/^(\d*)\s*(.+?)(?:\((s|l|g|aq)\))?\s*$/);
+    const n = +m[1] || 1, label = m[2].trim(), state = m[3] || '';
+    const info = M.speciesInfo(label);
+    let split = null;
+    if (state === 'aq' && !info.charge) {
+      const strong = Object.keys(STRONG_ACID_IONS).find(k => keyOf(k) === info.key);
+      if (strong) split = STRONG_ACID_IONS[strong];
+      else { const io = safeIons(label); if (io && io.length >= 2 && soluble(io)) split = io.map(x => [x.label, x.n]); }
+    }
+    if (split) for (const [l, k] of split) sides[side].push({ n: n * k, label: l, state: 'aq' });
+    else sides[side].push({ n, label, state });
+  }
+  // merge the same ion on one side, then cancel what is on both sides
+  const merge = list => { const out = []; for (const x of list) { const y = out.find(z => keyOf(z.label) === keyOf(x.label) && z.state === x.state); if (y) y.n += x.n; else out.push({ ...x }); } return out; };
+  const L = merge(sides[0]), Rr = merge(sides[1]);
+  const show = (a, b) => a.map(x => co(x.n) + x.label + (x.state ? '(' + x.state + ')' : '')).join(' + ') + ' ' + ({ '⇌': '<=>', '↔': '<->' }[arrow.op] || '->') + ' ' + b.map(x => co(x.n) + x.label + (x.state ? '(' + x.state + ')' : '')).join(' + ');
+  const full = show(L, Rr);
+  const spect = [];
+  for (const x of L) {
+    const y = Rr.find(z => keyOf(z.label) === keyOf(x.label) && z.state === x.state);
+    if (!y) continue;
+    const k = Math.min(x.n, y.n);
+    x.n -= k; y.n -= k;
+    if (!spect.includes(x.label)) spect.push(x.label);
+  }
+  const l2 = L.filter(x => x.n > 0), r2 = Rr.filter(x => x.n > 0);
+  if (!l2.length || !r2.length) return { full, net: null, spectators: spect, text: t };
+  const g = [...l2, ...r2].reduce((a, x) => gcd(a, x.n), 0);
+  for (const x of [...l2, ...r2]) x.n /= g;
+  return { full, net: show(l2, r2), spectators: spect, text: t };
+}
+
+window.BoardReact = { mix, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf, netIonic };
 })();

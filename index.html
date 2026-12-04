@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.5.0">
+<link rel="stylesheet" href="styles.css?v=1.6.0">
 </head>
 <body>
 <header id="topbar">
@@ -80,6 +80,7 @@
       </div>
       <div class="label">Lab stamps <span class="tiny">tap one, then tap the board</span></div>
       <div id="stampGrid"></div>
+      <button class="btn small wide calcOpen" data-calc="titration" title="Burette + flask + indicator, with the pH curve drawn as you add">Titration…</button>
     </div>
     <div id="molPanel">
       <div class="label">Molecules</div>
@@ -114,6 +115,7 @@
         <button class="btn small" data-molstyle="balls">Balls</button>
       </div>
       <button class="btn small wide" id="molLP" title="Show lone pairs as dots (Lewis structure)">Lone pairs (dots)</button>
+      <button class="btn small wide calcOpen" data-calc="amounts" title="Moles, limiting reagent, pH, K, ICE tables, titration, gas law…">Calculator: moles · pH · K…</button>
     </div>
   </aside>
 
@@ -142,6 +144,17 @@
     <button class="btn" id="zoomVal" data-cmd="zoom100" title="Back to 100%">100%</button>
     <button class="btn icon" data-cmd="zoomin" title="Zoom in">+</button>
     <button class="btn" data-cmd="fit" title="Fit everything on screen (Home)">Fit</button>
+  </div>
+  <div id="titbar" hidden>
+    <span id="titInfo"></span>
+    <button class="btn" data-tit="drop" title="Add one drop (0.05 mL)">+ drop</button>
+    <button class="btn" data-tit="0.5" title="Add 0.5 mL">+0.5</button>
+    <button class="btn" data-tit="1" title="Add 1 mL">+1 mL</button>
+    <button class="btn" data-tit="5" title="Add 5 mL">+5 mL</button>
+    <button class="btn" data-tit="run" id="titRun" title="Let it run; it stops at the end point (colour change)">▶ Run</button>
+    <button class="btn" data-tit="reset" title="Back to 0 mL">Reset</button>
+    <button class="btn" data-tit="write" title="Write the result and the calculation on the board">Write result</button>
+    <button class="btn icon" data-tit="close" title="Hide the titration controls (select the flask to get them back)">✕</button>
   </div>
   <div id="toast"></div>
 
@@ -193,11 +206,25 @@
 </div>
 
 <div id="menu" class="menu" hidden></div>
+<div id="calcPop" class="popover" hidden>
+  <div id="calcHead"><b>Chemistry calculator</b><button class="btn icon" id="calcClose" title="Close">✕</button></div>
+  <div class="seg" id="calcTabs">
+    <button class="btn small" data-ctab="amounts" title="Moles, masses, limiting reagent, % yield from an equation">Amounts</button>
+    <button class="btn small" data-ctab="ph" title="pH of acids, bases, salts and buffers">pH</button>
+    <button class="btn small" data-ctab="k" title="Kc / Kp expression, K from concentrations, ICE table">K</button>
+    <button class="btn small" data-ctab="titration" title="Titration curve and end point">Titration</button>
+    <button class="btn small" data-ctab="quick" title="n = m/M, c = n/V, C1V1 = C2V2, PV = nRT, pH ↔ [H+], Ka ↔ pKa, Ksp">Formulas</button>
+  </div>
+  <div id="calcBody"></div>
+  <div id="calcOut"></div>
+  <div class="seg" id="calcActs"><button class="btn small" id="calcWrite" title="Write the working on the board as formula text">Write on board</button></div>
+</div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.5.0"></script>
-<script src="molecule.js?v=1.5.0"></script>
-<script src="ink.js?v=1.5.0"></script>
-<script src="react.js?v=1.5.0"></script>
-<script src="app.js?v=1.5.0"></script>
+<script src="chem.js?v=1.6.0"></script>
+<script src="molecule.js?v=1.6.0"></script>
+<script src="ink.js?v=1.6.0"></script>
+<script src="react.js?v=1.6.0"></script>
+<script src="calc.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>
