@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -11,7 +11,7 @@ const FONT = '"Segoe UI", system-ui, -apple-system, Arial, sans-serif';
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
-const Chem = window.BoardChem;
+const Chem = window.BoardChem, Mol = window.BoardMol, Rx = window.BoardReact;
 const LONG_PRESS_MS = 550;
 const PALM_AREA = 60 * 60;   // touch contact bigger than this (px²) is treated as a palm
 
@@ -27,7 +27,7 @@ const PALETTES = {
 const MY_COLORS = 'My colors';
 const BG_PRESETS = ['#ffffff', '#f7f5ef', '#fff8c6', '#e8f0fe', '#e9ecef', '#1e1e1e', '#263238', '#2d4a3a', '#1d2b4a', '#3b2f2f'];
 const TOOL_KEYS = { v: 'select', 1: 'select', h: 'hand', p: 'pen', 2: 'pen', e: 'eraser', 3: 'eraser', l: 'line', 4: 'line',
-  5: 'arrow', 6: 'rect', b: 'rect', 7: 'ellipse', o: 'ellipse', t: 'text', 8: 'text', k: 'stamp', 9: 'stamp' };
+  5: 'arrow', 6: 'rect', b: 'rect', 7: 'ellipse', o: 'ellipse', t: 'text', 8: 'text', k: 'stamp', 9: 'stamp', m: 'mol', 0: 'mol' };
 const BOXY = new Set(['rect', 'ellipse', 'stamp']);   // objects stored as a box (x1,y1,x2,y2) + rotation
 
 // ---------------------------------------------------------------- prefs
@@ -35,14 +35,17 @@ const prefs = (() => { try { return JSON.parse(localStorage.getItem('board_prefs
 let paletteName = PALETTES[prefs.palette] || prefs.palette === MY_COLORS ? prefs.palette : 'Default';
 let customColors = Array.isArray(prefs.custom) ? prefs.custom.filter(c => /^#[0-9a-f]{6}$/i.test(c)) : [];
 let color = /^#[0-9a-f]{6}$/i.test(prefs.color || '') ? prefs.color : '#1e1e1e';
-const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32, stamp: 2.5 }, prefs.toolSize || {});
+const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32, stamp: 2.5, mol: 28 }, prefs.toolSize || {});
 let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'none';
 let formulaOn = prefs.formula !== false;   // Formula text on by default
 let stampKind = Chem.STAMPS[prefs.stampKind] ? prefs.stampKind : 'beaker';
+let molStyle = ['letters', 'colors', 'balls'].includes(prefs.molStyle) ? prefs.molStyle : 'letters';
+let molLP = prefs.molLP === true;                          // show lone pairs (Lewis dots) on new molecules
+let molElemMode = prefs.molElemMode === 'change' ? 'change' : 'add';
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      formula: formulaOn, stampKind, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
+      formula: formulaOn, stampKind, molStyle, molLP, molElemMode, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -77,6 +80,8 @@ const slop = () => touchMode ? 14 : 7;              // px a press may wiggle and
 const hitTolPx = () => touchMode ? 16 : 5;          // px around lines that still counts as touching them
 const pointers = new Map();  // touch pointers for pinch
 const mouse = { sx: 0, sy: 0, wx: 0, wy: 0 };
+const chemSel = { atoms: new Set(), bonds: new Set() };   // chem select mode: "molId|atomId" and "molId|bondId"
+let chemHover = null;        // { key, mol, atom | bond } under the pointer in chem select mode
 
 // ---------------------------------------------------------------- undo
 function snapshot() {
@@ -89,6 +94,7 @@ function restore(s) {
   current = clamp(d.current, 0, pages.length - 1);
   const ids = new Set(page().objects.map(o => o.id));
   selection = new Set([...selection].filter(id => ids.has(id)));
+  pruneChem();
   structureChanged();
 }
 function pushUndo(key) {
@@ -131,6 +137,7 @@ function textMetrics(o) {
   return m;
 }
 function boxOf(o) {
+  if (o.type === 'mol') return Mol.bounds(o);
   if (o.type === 'text') { const m = textMetrics(o); return { x: o.x, y: o.y, w: m.w, h: m.h }; }
   return { x: Math.min(o.x1, o.x2), y: Math.min(o.y1, o.y2), w: Math.abs(o.x2 - o.x1), h: Math.abs(o.y2 - o.y1) };
 }
@@ -167,6 +174,7 @@ function hitObj(o, x, y, tol) {
     }
     case 'line': case 'arrow':
       return distSeg(x, y, o.x1, o.y1, o.x2, o.y2) <= tol + o.size / 2;
+    case 'mol': return !!molHit(o, x, y, tol);
     case 'text': {
       const m = textMetrics(o), [lx, ly] = o.rot ? rotPt(x, y, o.x, o.y, -o.rot) : [x, y];
       return lx >= o.x - tol && lx <= o.x + m.w + tol && ly >= o.y - tol && ly <= o.y + m.h + tol;
@@ -202,6 +210,7 @@ function topHit(x, y) {
 function translateObj(o, dx, dy) {
   if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) { o.pts[i] += dx; o.pts[i + 1] += dy; } }
   else if (o.type === 'text') { o.x += dx; o.y += dy; }
+  else if (o.type === 'mol') { for (const a of o.atoms) { a.x += dx; a.y += dy; } }
   else { o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; }
 }
 function scaleObj(o, cx, cy, sx, sy) {
@@ -216,6 +225,9 @@ function scaleObj(o, cx, cy, sx, sy) {
   } else if (o.type === 'text') {
     [o.x, o.y] = f(o.x, o.y);
     o.size = Math.max(2, o.size * u);
+  } else if (o.type === 'mol') {
+    for (const a of o.atoms) [a.x, a.y] = f(a.x, a.y);
+    o.fs = Math.max(2, o.fs * u); o.size = Math.max(0.3, o.size * u);
   } else {
     if (!o.rot) { [o.x1, o.y1] = f(o.x1, o.y1); [o.x2, o.y2] = f(o.x2, o.y2); }
     else {
@@ -234,6 +246,7 @@ function rotateObj(o, cx, cy, a) {
   if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) [o.pts[i], o.pts[i + 1]] = rotPt(o.pts[i], o.pts[i + 1], cx, cy, a); }
   else if (o.type === 'line' || o.type === 'arrow') { [o.x1, o.y1] = rotPt(o.x1, o.y1, cx, cy, a); [o.x2, o.y2] = rotPt(o.x2, o.y2, cx, cy, a); }
   else if (o.type === 'text') { [o.x, o.y] = rotPt(o.x, o.y, cx, cy, a); o.rot = (o.rot || 0) + a; }
+  else if (o.type === 'mol') { for (const t of o.atoms) [t.x, t.y] = rotPt(t.x, t.y, cx, cy, a); }   // labels stay upright
   else {
     const b = boxOf(o), [ncx, ncy] = rotPt(b.x + b.w / 2, b.y + b.h / 2, cx, cy, a);
     setBox(o, ncx, ncy, b.w / 2, b.h / 2);
@@ -343,6 +356,9 @@ function drawObj(c, o) {
     case 'stamp':
       Chem.drawStamp(c, o);
       break;
+    case 'mol':
+      Mol.draw(c, o, FONT);
+      break;
   }
   c.restore();
 }
@@ -391,7 +407,8 @@ function render() {
       ctx.beginPath(); ctx.arc(h.rot[0], h.rot[1], hs * 0.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
   }
-  if (drag && drag.mode === 'box') {
+  if (tool === 'mol') drawChemOverlay(ctx, accent);
+  if (drag && (drag.mode === 'box' || (drag.mode === 'abox' && drag.started))) {
     const x = Math.min(drag.sx, mouse.sx), y = Math.min(drag.sy, mouse.sy);
     ctx.fillStyle = 'rgba(25,113,194,0.08)'; ctx.strokeStyle = accent; ctx.lineWidth = 1;
     ctx.fillRect(x, y, Math.abs(mouse.sx - drag.sx), Math.abs(mouse.sy - drag.sy));
@@ -408,6 +425,12 @@ const selectedObjs = () => page().objects.filter(o => selection.has(o.id));
 function setSelection(ids) { selection = new Set(ids); selectionChanged(); }
 function selectionChanged() {
   $('#selbar').hidden = !(selection.size && tool === 'select');
+  // one handy chemistry button for the picked thing: glassware menu, pick its atoms, or text -> molecule
+  const one = selection.size === 1 && tool === 'select' ? selectedObjs()[0] : null;
+  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)'] : one && one.type === 'text' ? ['Molecule', 'Turn this formula into a molecule'] : null;
+  $('#selCtx').hidden = !ctx;
+  if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
+  if (tvMode && isContainer(one)) setLabSub('mol');
   syncSizeUI();
   requestRender();
 }
@@ -560,6 +583,7 @@ canvas.addEventListener('pointerdown', e => {
   hideMenus();
   const [sx, sy] = evPos(e); setMouse(sx, sy);
   if (editingObj) { finishTextEdit(); return; }
+  if (!molInput.hidden) { closeMolInput(true); return; }
   if (modal) {
     if (e.button === 2) { cancelModal(); suppressMenu = true; } else if (e.button === 0) confirmModal();
     return;
@@ -606,7 +630,7 @@ canvas.addEventListener('pointerdown', e => {
     case 'stamp': {
       const S = Chem.STAMPS[stampKind], z = page().view.z;
       drawing = { id: uid(), type: 'stamp', kind: stampKind, x1: wx, y1: wy, x2: wx, y2: wy, rot: 0,
-        color, size: toolSize.stamp, fill: fillMode, liquid: color };
+        color, size: toolSize.stamp, fill: fillMode, liquid: liquidOf(stampKind, color) };
       drag = { mode: 'stamp', sx, sy, wx, wy, dw: S.w / z, dh: S.h / z };
       break;
     }
@@ -614,6 +638,27 @@ canvas.addEventListener('pointerdown', e => {
       const hit = topHit(wx, wy);
       if (hit && hit.type === 'text') startTextEdit(hit, false);
       else startTextEdit({ id: uid(), type: 'text', x: wx, y: wy - toolSize.text * 0.6, text: '', color, size: toolSize.text, rot: 0, chem: formulaOn }, true);
+      break;
+    }
+    case 'mol': {
+      const ch = chemHitAt(wx, wy);
+      if (ch && ch.atom) {
+        const k = aKey(ch.mol, ch.atom);
+        if (additive) { chemSel.atoms.has(k) ? chemSel.atoms.delete(k) : chemSel.atoms.add(k); }
+        else if (!chemSel.atoms.has(k)) { chemSel.atoms.clear(); chemSel.bonds.clear(); chemSel.atoms.add(k); }
+        chemSelChanged();
+        drag = { mode: 'atoms', origs: captureOrigs([...new Set(selAtoms().map(s => s.mol))]), pushed: false, sx, sy, wx, wy, started: false, key: k };
+      } else if (ch && ch.bond) {
+        const k = ch.mol.id + '|' + ch.bond.id, wasOnly = chemSel.bonds.has(k) && chemSel.bonds.size === 1 && !chemSel.atoms.size;
+        if (additive) { chemSel.bonds.has(k) ? chemSel.bonds.delete(k) : chemSel.bonds.add(k); }
+        else if (!wasOnly) { chemSel.atoms.clear(); chemSel.bonds.clear(); chemSel.bonds.add(k); }
+        chemSelChanged();
+        drag = { mode: 'bondtap', sx, sy, cycle: wasOnly && !additive, mol: ch.mol, bond: ch.bond };
+      } else {
+        const hit = topHit(wx, wy);
+        drag = { mode: 'abox', sx, sy, additive, started: false, text: hit && hit.type === 'text' ? hit : null, box: isContainer(hit) ? hit : null };
+      }
+      startLongPress(sx, sy, () => { abortDrag(); openCanvasMenu(e.clientX, e.clientY); });
       break;
     }
     case 'select': {
@@ -663,6 +708,11 @@ canvas.addEventListener('pointermove', e => {
       const hd = handleAt(sx, sy);
       canvas.style.cursor = hd ? (hd.kind === 'hrotate' ? 'grab' : 'nwse-resize') : hit ? 'move' : 'default';
       if (id !== hoverId) { hoverId = id; requestRender(); }
+    }
+    if (tool === 'mol') {
+      const ch = chemHitAt(mouse.wx, mouse.wy), k = ch ? (ch.atom ? 'a' + aKey(ch.mol, ch.atom) : 'b' + ch.mol.id + '|' + ch.bond.id) : null;
+      canvas.style.cursor = ch ? 'pointer' : 'default';
+      if (k !== (chemHover && chemHover.key)) { chemHover = ch ? { ...ch, key: k } : null; requestRender(); }
     }
     if (tool === 'eraser') requestRender();
     return;
@@ -733,9 +783,21 @@ canvas.addEventListener('pointermove', e => {
       drawing.y2 = drag.wy + Math.sign(dy || 1) * drag.dh * s;
       requestRender(); break;
     }
-    case 'box':
+    case 'box': case 'abox':
       if (!drag.started && Math.hypot(sx - drag.sx, sy - drag.sy) >= slop()) { drag.started = true; cancelLongPress(); }
       requestRender(); break;
+    case 'atoms': {
+      if (!drag.started) { if (Math.hypot(sx - drag.sx, sy - drag.sy) < slop()) break; drag.started = true; cancelLongPress(); }
+      if (!drag.pushed) { pushUndo(); drag.pushed = true; }
+      resetOrigs(drag.origs);
+      let dx = mouse.wx - drag.wx, dy = mouse.wy - drag.wy;
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      for (const { atom } of selAtoms()) { atom.x += dx; atom.y += dy; }
+      requestRender(); break;
+    }
+    case 'bondtap':
+      if (Math.hypot(sx - drag.sx, sy - drag.sy) > slop()) { cancelLongPress(); drag.cycle = false; }
+      break;
   }
 });
 
@@ -756,6 +818,7 @@ function endPointer(e) {
       lastTap = null;
       const hit = topHit(mouse.wx, mouse.wy);
       if (hit && hit.type === 'text') { startTextEdit(hit, false); return; }
+      if (hit && hit.type === 'mol') { enterChem(hit, mouse.wx, mouse.wy); return; }
     } else lastTap = { t: now, x: mouse.sx, y: mouse.sy };
   }
   switch (d.mode) {
@@ -771,7 +834,47 @@ function endPointer(e) {
       break;
     }
     case 'move': case 'hscale': case 'hrotate':
-      if (d.pushed) touch(); break;
+      if (d.pushed) { if (d.mode === 'move' && e.type === 'pointerup') dropIntoContainers(d.origs.map(x => x[0])); touch(); }
+      break;
+    case 'atoms': {
+      if (!d.started) {   // tap; double-tap picks the whole molecule
+        const now = performance.now();
+        if (e.type === 'pointerup' && lastChemTap && lastChemTap.key === d.key && now - lastChemTap.t < 400) {
+          lastChemTap = null;
+          const m = molById(d.key.split('|')[0]);
+          if (m) setChemSel(m.atoms.map(a => aKey(m, a)));
+        } else lastChemTap = { key: d.key, t: now };
+        break;
+      }
+      if (d.pushed) {
+        const whole = d.origs.map(x => x[0]).filter(m => m.atoms.length && m.atoms.every(a => chemSel.atoms.has(aKey(m, a))));
+        if (whole.length && e.type === 'pointerup') dropIntoContainers(whole);
+        touch();
+      }
+      break;
+    }
+    case 'bondtap':
+      if (d.cycle && e.type === 'pointerup') {
+        pushUndo(); d.bond.o = d.bond.o % 3 + 1; d.mol.src = null; touch();
+        toast(['', 'Single', 'Double', 'Triple'][d.bond.o] + ' bond');
+      }
+      break;
+    case 'abox': {
+      if (e.type !== 'pointerup') break;
+      if (d.started) {
+        const [ax, ay] = toWorld(Math.min(d.sx, mouse.sx), Math.min(d.sy, mouse.sy));
+        const [bx, by] = toWorld(Math.max(d.sx, mouse.sx), Math.max(d.sy, mouse.sy));
+        if (!d.additive) { chemSel.atoms.clear(); chemSel.bonds.clear(); }
+        for (const o of page().objects) if (o.type === 'mol') for (const a of o.atoms) if (a.x >= ax && a.x <= bx && a.y >= ay && a.y <= by) chemSel.atoms.add(aKey(o, a));
+        chemSelChanged(); break;
+      }
+      if (d.text) { textToMolecules(d.text); break; }
+      if (d.box) { askContainer(d.box, mouse.sx, mouse.sy); break; }
+      if (chemSel.atoms.size || chemSel.bonds.size) { if (!d.additive) clearChemSel(); break; }
+      const wx = mouse.wx, wy = mouse.wy;
+      askFormula(mouse.sx, mouse.sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy));
+      break;
+    }
     case 'stamp': {
       const o = drawing; drawing = null;
       if (e.type !== 'pointerup') break;
@@ -798,6 +901,7 @@ canvas.addEventListener('dblclick', e => {
   if (tool !== 'select' || editingObj) return;
   const [sx, sy] = evPos(e), [wx, wy] = toWorld(sx, sy), hit = topHit(wx, wy);
   if (hit && hit.type === 'text') startTextEdit(hit, false);
+  else if (hit && hit.type === 'mol') enterChem(hit, wx, wy);
 });
 stage.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
 canvas.addEventListener('contextmenu', e => {
@@ -843,6 +947,527 @@ function eraseAt(x0, y0, x1, y1) {
   touch();
 }
 
+// ---------------------------------------------------------------- molecules: chem select mode
+// A molecule is { type:'mol', atoms:[{id, el, q, x, y}], bonds:[{id, a, b, o}], fs, size, color, style, lp, src }.
+// The Molecule tool is the chem select mode: pick single atoms / bonds, move them, change them, take them out.
+const molL = o => o.fs * 1.8;   // bond length
+const CONTAINER_KINDS = new Set(['beaker', 'flask', 'roundflask', 'testtube', 'cylinder', 'funnel', 'dish', 'burette']);
+const isContainer = o => !!o && o.type === 'stamp' && CONTAINER_KINDS.has(o.kind);
+const ELEMENTS = ['C', 'H', 'O', 'N', 'S', 'P', 'F', 'Cl', 'Br', 'I', 'Na', 'K', 'Mg', 'Ca', 'Fe', 'Cu'];
+const QUICK = ['H2O', 'NH3', 'CH4', 'CO2', 'O2', 'HCl', 'NaCl', 'NaOH', 'CH3COOH', 'C2H5OH', 'H2SO4', 'C6H6'];
+const aKey = (m, a) => m.id + '|' + a.id;
+const molById = id => page().objects.find(o => o.id === id && o.type === 'mol');
+let lastChemTap = null;
+
+function molHit(o, x, y, tol) {
+  let best = null, bd = Infinity;
+  for (const a of o.atoms) { const d = Math.hypot(a.x - x, a.y - y); if (d <= o.fs * 0.55 + tol && d < bd) { bd = d; best = a; } }
+  if (best) return { atom: best };
+  const byId = new Map(o.atoms.map(a => [a.id, a]));
+  for (const b of o.bonds) {
+    const p = byId.get(b.a), q = byId.get(b.b);
+    if (p && q && distSeg(x, y, p.x, p.y, q.x, q.y) <= tol + Math.max(o.size, o.fs * 0.16)) return { bond: b };
+  }
+  return null;
+}
+function chemHitAt(x, y) {
+  const objs = page().objects, tol = hitTolPx() / page().view.z;
+  for (let i = objs.length - 1; i >= 0; i--) {
+    if (objs[i].type !== 'mol') continue;
+    const h = molHit(objs[i], x, y, tol);
+    if (h) return { mol: objs[i], ...h };
+  }
+  return null;
+}
+function selAtoms() {
+  const out = [];
+  for (const k of chemSel.atoms) { const [mid, aid] = k.split('|'), m = molById(mid), a = m && m.atoms.find(x => x.id === aid); if (a) out.push({ mol: m, atom: a }); }
+  return out;
+}
+function selBonds() {
+  const out = [];
+  for (const k of chemSel.bonds) { const [mid, bid] = k.split('|'), m = molById(mid), b = m && m.bonds.find(x => x.id === bid); if (b) out.push({ mol: m, bond: b }); }
+  return out;
+}
+function pruneChem() {
+  const ok = new Set();
+  for (const o of page().objects) if (o.type === 'mol') { for (const a of o.atoms) ok.add(aKey(o, a)); for (const b of o.bonds) ok.add(o.id + '|' + b.id); }
+  for (const set of [chemSel.atoms, chemSel.bonds]) for (const k of [...set]) if (!ok.has(k)) set.delete(k);
+}
+function chemSelChanged() {
+  pruneChem(); chemHover = null;
+  const nA = chemSel.atoms.size, nB = chemSel.bonds.size;
+  $('#molbar').hidden = !(tool === 'mol' && (nA || nB));
+  $('#molbar [data-molcmd="takeout"]').hidden = !nA;
+  $('#molbar .mbBond').hidden = !(nB || nA === 2);
+  $('#molbar .mbCharge').hidden = !nA;
+  $('#molMore').hidden = !tvMode;
+  syncSizeUI(); requestRender();
+}
+function setChemSel(atomKeys, bondKeys = []) { chemSel.atoms = new Set(atomKeys); chemSel.bonds = new Set(bondKeys); chemSelChanged(); }
+function clearChemSel() { chemSel.atoms.clear(); chemSel.bonds.clear(); chemSelChanged(); }
+/** molecules the panel buttons act on */
+function targetMols() {
+  if (tool === 'mol') return [...new Set([...selAtoms().map(s => s.mol), ...selBonds().map(s => s.mol)])];
+  return tool === 'select' ? selectedObjs().filter(o => o.type === 'mol') : [];
+}
+function enterChem(m, wx, wy) {
+  setTool('mol');
+  const h = molHit(m, wx, wy, hitTolPx() / page().view.z);
+  if (h && h.atom) setChemSel([aKey(m, h.atom)]);
+  else setChemSel(m.atoms.map(a => aKey(m, a)));
+}
+function drawChemOverlay(c, accent) {
+  const z = page().view.z;
+  const ring = (m, a, fill, stroke) => {
+    const [x, y] = toScreen(a.x, a.y), r = m.fs * 0.58 * z + 3;
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+    c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = 2; c.stroke(); }
+  };
+  const band = (m, b, style) => {
+    const p = m.atoms.find(a => a.id === b.a), q = m.atoms.find(a => a.id === b.b);
+    if (!p || !q) return;
+    const [x1, y1] = toScreen(p.x, p.y), [x2, y2] = toScreen(q.x, q.y);
+    c.strokeStyle = style; c.lineWidth = Math.max(8, m.fs * 0.42 * z); c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+  };
+  if (chemHover && !drag) {
+    if (chemHover.atom && !chemSel.atoms.has(aKey(chemHover.mol, chemHover.atom))) ring(chemHover.mol, chemHover.atom, 'rgba(25,113,194,0.10)', 'rgba(25,113,194,0.45)');
+    if (chemHover.bond && !chemSel.bonds.has(chemHover.mol.id + '|' + chemHover.bond.id)) band(chemHover.mol, chemHover.bond, 'rgba(25,113,194,0.15)');
+  }
+  for (const { mol, bond } of selBonds()) band(mol, bond, 'rgba(25,113,194,0.35)');
+  for (const { mol, atom } of selAtoms()) ring(mol, atom, 'rgba(25,113,194,0.18)', accent);
+}
+
+// ---- making molecules from text
+function newMolObj(built, cx, cy, fs) {
+  const L = fs * 1.8;
+  const atoms = built.atoms.map(a => ({ id: uid(), el: a.el, q: a.q || 0, x: cx + a.x * L, y: cy + a.y * L }));
+  const bonds = built.bonds.map(b => ({ id: uid(), a: atoms[b.a].id, b: atoms[b.b].id, o: b.o }));
+  return { id: uid(), type: 'mol', atoms, bonds, color, size: Math.max(1, fs * 0.075), fs, style: molStyle, lp: molLP, src: built.src || null };
+}
+/** "NH3" -> [molecule]; "N2 + 3H2 -> 2NH3" -> molecules with + and → between them, in a row centred on cx,cy */
+function buildObjects(text, cx, cy, fs = toolSize.mol) {
+  const parts = Mol.splitEquation(text);
+  if (!parts.length) throw Object.assign(new Error('Type a formula, e.g. NH3'), { chem: true });
+  const objs = parts.map(p => p.op ? { id: uid(), type: 'text', x: 0, y: 0, text: p.op, color, size: fs, rot: 0, chem: false }
+    : newMolObj(Mol.build(p.s), 0, 0, fs));
+  const gap = fs * 0.7, widths = objs.map(o => boxOf(o).w);
+  let x = cx - (widths.reduce((a, w) => a + w, 0) + gap * (objs.length - 1)) / 2;
+  objs.forEach((o, i) => { const b = boxOf(o); translateObj(o, x - b.x, cy - (b.y + b.h / 2)); x += widths[i] + gap; });
+  return objs;
+}
+function readError(e, text) { return e && e.chem ? e.message : 'Could not read "' + text + '" as a formula'; }
+function placeFormula(text, wx, wy) {
+  let objs;
+  try { objs = buildObjects(text, wx, wy); } catch (e) { toast(readError(e, text)); return null; }
+  pushUndo();
+  page().objects.push(...objs);
+  if (tool !== 'mol') setTool('mol');
+  clearChemSel(); touch();
+  const mols = objs.filter(o => o.type === 'mol');
+  toast(mols.length === 1 ? molInfoText(mols[0]) + ' — tap an atom to pick it' : 'Built ' + mols.length + ' molecules', 3000);
+  return objs;
+}
+function textToMolecules(t) {
+  const b = boxOf(t);
+  let objs;
+  try { objs = buildObjects(t.text, b.x + b.w / 2, b.y + b.h / 2, Math.max(12, t.size)); } catch (e) { toast(readError(e, t.text)); return; }
+  pushUndo();
+  objs.forEach(o => { o.color = t.color; });
+  page().objects.splice(page().objects.indexOf(t), 1, ...objs);
+  selection.delete(t.id);
+  if (tool !== 'mol') setTool('mol');
+  clearChemSel(); touch();
+  const mols = objs.filter(o => o.type === 'mol');
+  toast(mols.length === 1 ? molInfoText(mols[0]) + ' — tap an atom to pick it' : 'Turned into ' + mols.length + ' molecules', 3000);
+}
+function molFormula(o, ids) { const { counts, charge } = Mol.counts(o, ids); return Mol.niceFormula(counts) + Mol.chargeText(charge); }
+function molLabel(o) { return o.src && !/[\s+→⇌]/.test(o.src) ? o.src.replace(/^\d+\s*/, '') : molFormula(o); }
+function molInfoText(o) {
+  const lab = molLabel(o);
+  let m;
+  try { m = Mol.molarMass(Mol.speciesInfo(lab).counts); } catch { m = Mol.molarMass(Mol.counts(o).counts); }
+  return Chem.formatChem(lab) + ' · ' + m.toFixed(2) + ' g/mol';
+}
+function freeSpot() {
+  let [wx, wy] = toWorld(W / 2, H / 2);
+  const step = toolSize.mol * 3;
+  for (let i = 0; i < 14; i++) {
+    if (!page().objects.some(o => { const b = boxOf(o); return wx > b.x - step / 2 && wx < b.x + b.w + step / 2 && wy > b.y - step / 2 && wy < b.y + b.h + step / 2; })) break;
+    wy += step;
+  }
+  return [wx, wy];
+}
+function quickAdd(text) {
+  const c = selectedContainer();
+  if (c) { try { Rx.species(text); } catch (e) { toast(readError(e, text)); return; } pushUndo(); addToContainer(c, [text]); touch(); return; }
+  const [wx, wy] = freeSpot();
+  placeFormula(text, wx, wy);
+  if (tvMode) autoCloseCube();
+}
+
+// ---- the little formula box that pops up where you tap
+const molInput = $('#molInput');
+let molInputDone = null;
+function askFormula(sx, sy, placeholder, done) {
+  closeMolInput(false);
+  molInput.value = ''; molInput.placeholder = placeholder; molInput.hidden = false;
+  molInput.style.left = clamp(sx - 10, 8, Math.max(8, W - 260)) + 'px';
+  molInput.style.top = clamp(sy - 22, 8, Math.max(8, H - 56)) + 'px';
+  molInputDone = done;
+  const f = () => { if (!molInput.hidden && document.activeElement !== molInput) molInput.focus(); };
+  f(); setTimeout(f, 0); setTimeout(f, 120);
+}
+function closeMolInput(commit) {
+  if (molInput.hidden) return;
+  const fn = molInputDone, v = molInput.value.trim();
+  molInputDone = null; molInput.hidden = true; molInput.blur();
+  if (commit && fn && v) fn(v);
+}
+molInput.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); closeMolInput(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeMolInput(false); }
+});
+molInput.addEventListener('blur', () => setTimeout(() => closeMolInput(true), 0));
+
+// ---- editing atoms and bonds
+function centre(list) { let x = 0, y = 0; for (const a of list) { x += a.x; y += a.y; } return list.length ? { x: x / list.length, y: y / list.length } : { x: 0, y: 0 }; }
+const angGap = (a, b) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+function freeDir(m, a) {
+  const byId = new Map(m.atoms.map(x => [x.id, x])), used = [];
+  for (const b of m.bonds) { const o = b.a === a.id ? byId.get(b.b) : b.b === a.id ? byId.get(b.a) : null; if (o) used.push(Math.atan2(o.y - a.y, o.x - a.x)); }
+  const L = molL(m), cands = [0, Math.PI, -Math.PI / 2, Math.PI / 2, -Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4];
+  let best = 0, score = -Infinity;
+  for (const c of cands) {
+    const ang = used.length ? Math.min(...used.map(u => angGap(c, u))) : Math.PI;
+    const x = a.x + Math.cos(c) * L, y = a.y + Math.sin(c) * L;
+    let crowd = 0;
+    for (const o of page().objects) if (o.type === 'mol') for (const q of o.atoms) if (Math.hypot(q.x - x, q.y - y) < L * 0.7) crowd++;
+    const sc = ang - crowd * 2;
+    if (sc > score + 1e-6) { score = sc; best = c; }
+  }
+  return best;
+}
+function addAtomTo(m, a, el, order) {
+  const ang = freeDir(m, a), L = molL(m);
+  const n = { id: uid(), el, q: 0, x: a.x + Math.cos(ang) * L, y: a.y + Math.sin(ang) * L };
+  m.atoms.push(n); m.bonds.push({ id: uid(), a: a.id, b: n.id, o: order || 1 });
+  return n;
+}
+function pressElement(el) {
+  const sel = selAtoms();
+  if (molElemMode === 'change' && sel.length) {
+    pushUndo(); sel.forEach(({ mol, atom }) => { atom.el = el; mol.src = null; }); touch(); chemSelChanged();
+    return;
+  }
+  if (tool !== 'mol') setTool('mol');
+  pushUndo();
+  if (!sel.length) {   // a lone atom to build from
+    const [wx, wy] = freeSpot(), fs = toolSize.mol;
+    const m = { id: uid(), type: 'mol', atoms: [{ id: uid(), el, q: 0, x: wx, y: wy }], bonds: [], color, size: Math.max(1, fs * 0.075), fs, style: molStyle, lp: molLP, src: null };
+    page().objects.push(m);
+    setChemSel([aKey(m, m.atoms[0])]);
+  } else {
+    const keys = [];
+    for (const { mol, atom } of sel.slice(0, 8)) { const n = addAtomTo(mol, atom, el, 1); mol.src = null; keys.push(el === 'H' ? aKey(mol, atom) : aKey(mol, n)); }
+    setChemSel(keys);   // keep building from the new atom (H stays on the old one)
+  }
+  touch();
+}
+function terminalH(m, id, picked) {   // hydrogens that hang only on atom `id`
+  const out = [];
+  for (const b of m.bonds) {
+    const o = b.a === id ? b.b : b.b === id ? b.a : null;
+    if (!o || (picked && picked.has(o))) continue;
+    const oa = m.atoms.find(x => x.id === o);
+    if (oa && oa.el === 'H' && m.bonds.filter(bb => bb.a === o || bb.b === o).length === 1) out.push(o);
+  }
+  return out;
+}
+function groupSel() {
+  const map = new Map();
+  for (const { mol, atom } of selAtoms()) { if (!map.has(mol)) map.set(mol, new Set()); map.get(mol).add(atom.id); }
+  return map;
+}
+function deleteChem() {
+  const bonds = selBonds(), byMol = groupSel();
+  if (!bonds.length && !byMol.size) return;
+  pushUndo();
+  for (const { mol, bond } of bonds) { mol.bonds = mol.bonds.filter(b => b !== bond); mol.src = null; }
+  for (const [mol, ids] of byMol) {
+    for (const id of [...ids]) { const a = mol.atoms.find(x => x.id === id); if (a && a.el !== 'H') terminalH(mol, id).forEach(h => ids.add(h)); }
+    mol.atoms = mol.atoms.filter(a => !ids.has(a.id));
+    mol.bonds = mol.bonds.filter(b => !ids.has(b.a) && !ids.has(b.b));
+    mol.src = null;
+  }
+  page().objects = page().objects.filter(o => o.type !== 'mol' || o.atoms.length);
+  clearChemSel(); touch();
+}
+function takeOut() {
+  const byMol = groupSel();
+  if (!byMol.size) { toast('Pick atoms first (tap one, or box-drag around a few), then Take out'); return; }
+  pushUndo();
+  const keys = [];
+  for (const [mol, ids] of byMol) {
+    for (const id of [...ids]) { const a = mol.atoms.find(x => x.id === id); if (a && a.el !== 'H') terminalH(mol, id, ids).forEach(h => ids.add(h)); }
+    if (ids.size === mol.atoms.length) { mol.atoms.forEach(a => keys.push(aKey(mol, a))); continue; }
+    const piece = { ...clone(mol), id: uid(), src: null };
+    piece.atoms = mol.atoms.filter(a => ids.has(a.id)).map(a => ({ ...a }));
+    piece.bonds = mol.bonds.filter(b => ids.has(b.a) && ids.has(b.b)).map(b => ({ ...b }));
+    mol.atoms = mol.atoms.filter(a => !ids.has(a.id));
+    mol.bonds = mol.bonds.filter(b => !ids.has(b.a) && !ids.has(b.b));
+    mol.src = null;
+    // nudge it away from what is left so you can see it came out
+    const c1 = centre(piece.atoms), c0 = centre(mol.atoms);
+    let dx = c1.x - c0.x, dy = c1.y - c0.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-6) { dx = 1; dy = 0; } else { dx /= d; dy /= d; }
+    translateObj(piece, dx * molL(mol) * 0.8, dy * molL(mol) * 0.8);
+    page().objects.splice(page().objects.indexOf(mol) + 1, 0, piece);
+    piece.atoms.forEach(a => keys.push(aKey(piece, a)));
+  }
+  setChemSel(keys); touch();
+  toast('Taken out — drag it anywhere, or drop it in a beaker');
+}
+function mergeMols(a, b) {
+  const remap = new Map(b.atoms.map(x => [x.id, uid()]));   // fresh ids: b may be a copy of a
+  for (const x of b.atoms) { const k = b.id + '|' + x.id; x.id = remap.get(x.id); if (chemSel.atoms.delete(k)) chemSel.atoms.add(a.id + '|' + x.id); }
+  for (const bd of b.bonds) { bd.a = remap.get(bd.a); bd.b = remap.get(bd.b); const k = b.id + '|' + bd.id; if (chemSel.bonds.delete(k)) chemSel.bonds.add(a.id + '|' + bd.id); }
+  a.atoms.push(...b.atoms); a.bonds.push(...b.bonds); a.src = null;
+  page().objects = page().objects.filter(o => o !== b);
+}
+function setBond(n) {
+  const bonds = selBonds(), atoms = selAtoms();
+  if (bonds.length) { pushUndo(); bonds.forEach(({ mol, bond }) => { bond.o = n; mol.src = null; }); touch(); return; }
+  if (atoms.length === 2) {
+    pushUndo();
+    const [A, B] = atoms;
+    if (A.mol !== B.mol) mergeMols(A.mol, B.mol);
+    const m = A.mol, ex = m.bonds.find(b => (b.a === A.atom.id && b.b === B.atom.id) || (b.a === B.atom.id && b.b === A.atom.id));
+    if (ex) ex.o = n; else m.bonds.push({ id: uid(), a: A.atom.id, b: B.atom.id, o: n });
+    m.src = null;
+    setChemSel([aKey(m, A.atom), aKey(m, B.atom)]); touch();
+    return;
+  }
+  toast('Pick a bond — or two atoms to join them');
+}
+function addCharge(d) {
+  const atoms = selAtoms();
+  if (!atoms.length) { toast('Pick an atom first'); return; }
+  pushUndo();
+  atoms.forEach(({ mol, atom }) => { atom.q = clamp((atom.q || 0) + d, -4, 4); mol.src = null; });
+  touch(); chemSelChanged();
+}
+function withTargets(fn, msg = 'Pick a molecule first (tap one of its atoms)') {
+  const t = targetMols();
+  if (!t.length) { toast(msg); return; }
+  pushUndo(); t.forEach(fn); touch(); chemSelChanged();
+}
+function fillH(m) {
+  for (const a of m.atoms.slice()) {
+    if (a.el === 'H') continue;
+    const need = Mol.freeValence(m, a);
+    for (let k = 0; k < need; k++) addAtomTo(m, a, 'H', 1);
+  }
+  m.src = null;
+}
+function removeH(m) {
+  if (m.atoms.every(a => a.el === 'H')) return;
+  const ids = new Set(m.atoms.filter(a => a.el === 'H').map(a => a.id));
+  m.atoms = m.atoms.filter(a => !ids.has(a.id)); m.bonds = m.bonds.filter(b => !ids.has(b.a) && !ids.has(b.b)); m.src = null;
+}
+function tidyMol(m) {
+  const idx = new Map(m.atoms.map((a, i) => [a.id, i]));
+  const atoms = m.atoms.map(a => ({ el: a.el, q: a.q, x: 0, y: 0 }));
+  Mol.layout(atoms, m.bonds.filter(b => idx.has(b.a) && idx.has(b.b)).map(b => ({ a: idx.get(b.a), b: idx.get(b.b), o: b.o })));
+  const bx = Mol.bounds(m), cx = bx.x + bx.w / 2, cy = bx.y + bx.h / 2, L = molL(m);
+  m.atoms.forEach((a, i) => { a.x = cx + atoms[i].x * L; a.y = cy + atoms[i].y * L; });
+}
+function formulaTextFor(m) {
+  const b = boxOf(m), t = { id: uid(), type: 'text', x: 0, y: 0, text: molLabel(m), color: m.color, size: Math.max(10, m.fs * 0.9), rot: 0, chem: true };
+  const tm = textMetrics(t);
+  t.x = b.x + b.w / 2 - tm.w / 2; t.y = b.y + b.h + m.fs * 0.2;
+  page().objects.push(t);
+}
+function setMolStyle(st) {
+  const t = targetMols();
+  if (t.length) { pushUndo(); t.forEach(m => { m.style = st; }); touch(); }
+  molStyle = st; savePrefs(); updatePanels();
+}
+function toggleLP() {
+  const t = targetMols(), on = t.length ? !t[0].lp : !molLP;
+  if (t.length) { pushUndo(); t.forEach(m => { m.lp = on; }); touch(); }
+  molLP = on; savePrefs(); updatePanels();
+}
+const MOL_CMDS = {
+  takeout: takeOut, delete: deleteChem,
+  addh: () => withTargets(fillH), removeh: () => withTargets(removeH), tidy: () => withTargets(tidyMol),
+  formula: () => withTargets(formulaTextFor),
+  whole: () => setChemSel(targetMols().flatMap(m => m.atoms.map(a => aKey(m, a)))),
+};
+
+// ---------------------------------------------------------------- mixing in glassware
+function selectedContainer() { const s = tool === 'select' ? selectedObjs() : []; return s.length === 1 && isContainer(s[0]) ? s[0] : null; }
+function containerAt(x, y, skip) {
+  const objs = page().objects;
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const o = objs[i];
+    if (!isContainer(o) || (skip && skip.has(o))) continue;
+    const b = boxOf(o), pad = Math.min(b.w, b.h) * 0.2;
+    const [lx, ly] = o.rot ? rotPt(x, y, b.x + b.w / 2, b.y + b.h / 2, -o.rot) : [x, y];
+    if (lx >= b.x - pad && lx <= b.x + b.w + pad && ly >= b.y - pad && ly <= b.y + b.h + pad) return o;
+  }
+  return null;
+}
+function speciesLabels(o) {
+  if (o.type === 'mol') return [molLabel(o)];
+  if (o.type === 'text') return Mol.splitEquation(o.text).filter(p => p.s).map(p => p.s.replace(/^\d+\s*/, ''));
+  return [];
+}
+/** molecules / formula texts that were dropped on a beaker, flask, test tube... go in and react */
+function dropIntoContainers(objs) {
+  const set = new Set(objs);
+  let n = 0;
+  for (const o of objs) {
+    if (o.type !== 'mol' && o.type !== 'text') continue;
+    const b = boxOf(o), c = containerAt(b.x + b.w / 2, b.y + b.h / 2, set);
+    if (!c) continue;
+    const labels = speciesLabels(o);
+    try { labels.forEach(l => Rx.species(l)); } catch { if (o.type === 'mol' || o.chem) toast('Can\'t put "' + labels.join(', ') + '" in there'); continue; }
+    if (!labels.length) continue;
+    addToContainer(c, labels);
+    page().objects = page().objects.filter(q => q !== o); selection.delete(o.id); n++;
+  }
+  if (n) { pruneChem(); selectionChanged(); chemSelChanged(); touch(); }
+  return n;
+}
+// black / grey / white "liquid" in glassware is shown as water blue
+const greyish = col => { const m = /^#([0-9a-f]{6})$/i.exec(col || ''); if (!m) return false; const n = parseInt(m[1], 16), r = n >> 16, g = n >> 8 & 255, b = n & 255; return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
+const liquidOf = (kind, col) => CONTAINER_KINDS.has(kind) && greyish(col) ? '#a5d8ff' : col;
+function refreshLook(c, gas) {
+  const cur = c.contents || [];
+  if (c.liquid0 === undefined) c.liquid0 = c.fill && c.fill !== 'none' ? (c.liquid || '#a5d8ff') : '#a5d8ff';
+  if (greyish(c.liquid0)) c.liquid0 = '#a5d8ff';   // black / grey / white "liquid" -> show water blue
+  const lk = Rx.look(cur);
+  if ((lk.water || c.ind) && (!c.fill || c.fill === 'none')) c.fill = 'light';
+  c.liquid = c.ind ? Rx.indicator(cur)[0] : (lk.tint || c.liquid0);
+  c.solid = lk.solid;
+  if (gas !== undefined) c.gas = gas;
+}
+function addToContainer(c, labels) {
+  const added = labels.map(l => Rx.species(l));
+  let cur = (c.contents || []).map(x => ({ ...x }));
+  if (!cur.length && c.fill && c.fill !== 'none') cur = [Rx.species('H2O')];   // liquid already in it = water
+  const r = Rx.mix(cur, added);
+  c.contents = r.contents.map(({ key, label, state }) => ({ key, label, state }));
+  refreshLook(c, r.gas);
+  if (r.steps.length) writeEquation(c, r.steps);
+  const msg = r.steps.length ? (r.notes[r.notes.length - 1] || 'Reaction!') : 'No reaction — ' + added.map(x => x.label).join(' + ') + ' just mixes in';
+  toast(Chem.formatChem(msg), 3500);
+  updatePanels();
+}
+/** the equation(s) go in a formula text under the glassware (reused on the next mix) */
+function writeEquation(c, steps) {
+  const b = boxOf(c), fs = clamp(b.w * 0.2, 12, 40);
+  let t = c.eqId && page().objects.find(o => o.id === c.eqId && o.type === 'text');
+  if (!t) { t = { id: uid(), type: 'text', x: 0, y: 0, text: '', color: c.color, size: fs, rot: 0, chem: true }; page().objects.push(t); c.eqId = t.id; }
+  t.text = (t.text ? t.text.split('\n') : []).concat(steps).slice(-4).join('\n');   // keep the last few steps
+  const m = textMetrics(t);
+  t.x = b.x + b.w / 2 - m.w / 2; t.y = b.y + b.h + Chem.labelHeight(c) + fs * 0.3;
+}
+function askContainer(c, sx, sy) {
+  askFormula(sx, sy, 'Put in the ' + Chem.STAMPS[c.kind].name.toLowerCase() + ': HCl, NaOH, water…', v => {
+    const labels = Mol.splitEquation(v).filter(p => p.s).map(p => p.s.replace(/^\d+\s*/, ''));
+    try { labels.forEach(l => Rx.species(l)); } catch (e) { toast(readError(e, v)); return; }
+    pushUndo(); addToContainer(c, labels); touch();
+  });
+}
+function pourOut(c) {
+  const water = Rx.keyOf('H2O'), list = (c.contents || []).filter(s => s.key !== water);
+  if (!list.length) { toast('Only water in there'); return; }
+  pushUndo();
+  const b = boxOf(c), fs = toolSize.mol, x = b.x + b.w + fs * 1.5;
+  let y = b.y, made = 0;
+  for (const s of list) {
+    try {
+      const o = newMolObj(Mol.build(s.label), 0, 0, fs), bb = boxOf(o);
+      translateObj(o, x - bb.x, y - bb.y); y += bb.h + fs * 0.4;
+      page().objects.push(o); made++;
+    } catch { /* not drawable */ }
+  }
+  c.contents = (c.contents || []).filter(s => s.key === water);
+  refreshLook(c, false); touch();
+  toast('Poured out ' + made + ' substance' + (made === 1 ? '' : 's') + ' as molecules');
+}
+function containerItems(c, cx, cy) {
+  const has = !!(c.contents && c.contents.length);
+  return [
+    { label: 'Put a substance in…', fn: () => askContainer(c, cx - stage.getBoundingClientRect().left, cy - stage.getBoundingClientRect().top) },
+    { label: 'What is inside?', fn: () => toast(Chem.formatChem(has ? Rx.describe(c.contents) : 'Empty') + (has || c.ind ? '  ·  ' + Rx.indicator(c.contents || [])[1] : ''), 4000), disabled: !has && !c.ind },
+    { label: c.ind ? 'Take out the indicator' : 'Add universal indicator', fn: () => { pushUndo(); c.ind = !c.ind; refreshLook(c); touch(); if (c.ind) toast(Rx.indicator(c.contents || [])[1], 3000); } },
+    { label: 'Pour out as molecules', fn: () => pourOut(c), disabled: !has },
+    { label: 'Empty it', fn: () => { pushUndo(); c.contents = []; c.solid = null; c.gas = false; c.ind = false; c.fill = 'none'; touch(); }, disabled: !has && (!c.fill || c.fill === 'none') },
+  ];
+}
+function molMenu(cx, cy, wx, wy) {
+  const ch = chemHitAt(wx, wy);
+  if (ch) {
+    const k = ch.atom ? aKey(ch.mol, ch.atom) : ch.mol.id + '|' + ch.bond.id;
+    if (!(ch.atom ? chemSel.atoms : chemSel.bonds).has(k)) ch.atom ? setChemSel([k]) : setChemSel([], [k]);
+  }
+  const nA = chemSel.atoms.size, nB = chemSel.bonds.size, items = [];
+  if (nA || nB) {
+    if (nA) items.push({ label: 'Take out', fn: takeOut });
+    items.push({ label: 'Delete', fn: deleteChem }, '-');
+    if (nB || nA === 2) items.push({ label: 'Single bond', fn: () => setBond(1) }, { label: 'Double bond', fn: () => setBond(2) }, { label: 'Triple bond', fn: () => setBond(3) }, '-');
+    if (nA) items.push({ label: 'Charge +', fn: () => addCharge(1) }, { label: 'Charge −', fn: () => addCharge(-1) }, '-');
+    items.push({ label: 'Pick the whole molecule', fn: MOL_CMDS.whole }, { label: 'Add hydrogens', fn: MOL_CMDS.addh }, { label: 'Remove hydrogens', fn: MOL_CMDS.removeh },
+      { label: 'Tidy layout', fn: MOL_CMDS.tidy }, { label: 'Write its formula', fn: MOL_CMDS.formula }, { label: 'Lone pairs on / off', fn: toggleLP });
+  } else {
+    const hit = topHit(wx, wy);
+    if (isContainer(hit)) items.push(...containerItems(hit, cx, cy), '-');
+    if (hit && hit.type === 'text') items.push({ label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
+    const sx = mouse.sx, sy = mouse.sy;
+    items.push({ label: 'New molecule here…', fn: () => askFormula(sx, sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy)) },
+      { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Zoom to fit', fn: fitView });
+  }
+  showMenu(cx, cy, items);
+}
+function buildMolPanel() {
+  const q = $('#molQuick');
+  for (const f of QUICK) {
+    const b = document.createElement('button');
+    b.className = 'btn small chip'; b.textContent = Chem.formatChem(f); b.title = 'Build ' + f + ' (or put it in the selected beaker)';
+    b.addEventListener('click', () => quickAdd(f));
+    q.append(b);
+  }
+  const g = $('#molElems');
+  for (const el of [...ELEMENTS, '…']) {
+    const b = document.createElement('button');
+    b.className = 'btn small elem'; b.textContent = el;
+    if (el !== '…') { b.style.color = Mol.labelColor(el); b.title = el + ': add to the picked atom (or change it)'; }
+    else b.title = 'Another element';
+    b.addEventListener('click', () => {
+      if (el !== '…') { pressElement(el); return; }
+      const v = (prompt('Element symbol (e.g. Si, B, Xe):') || '').trim();
+      const sym = v ? v[0].toUpperCase() + v.slice(1).toLowerCase() : '';
+      if (sym && Mol.EL[sym]) pressElement(sym); else if (v) toast('"' + v + '" is not an element');
+    });
+    g.append(b);
+  }
+  const build = () => { const v = $('#molFormula').value.trim(); if (!v) { $('#molFormula').focus(); return; } quickAdd(v); $('#molFormula').value = ''; };
+  $('#molBuild').addEventListener('click', build);
+  $('#molFormula').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); build(); } });
+  $$('[data-elmode]').forEach(b => b.addEventListener('click', () => { molElemMode = b.dataset.elmode; savePrefs(); updatePanels(); }));
+  $$('[data-bond]').forEach(b => b.addEventListener('click', () => setBond(+b.dataset.bond)));
+  $$('[data-charge]').forEach(b => b.addEventListener('click', () => addCharge(+b.dataset.charge)));
+  $$('[data-molcmd]').forEach(b => b.addEventListener('click', () => MOL_CMDS[b.dataset.molcmd]()));
+  $$('[data-molstyle]').forEach(b => b.addEventListener('click', () => setMolStyle(b.dataset.molstyle)));
+  $('#molLP').addEventListener('click', toggleLP);
+}
+
 // ---------------------------------------------------------------- menus
 function showMenu(x, y, items) {
   const m = $('#menu');
@@ -862,12 +1487,17 @@ function showMenu(x, y, items) {
 function hideMenus() { $('#menu').hidden = true; $('#bgPop').hidden = true; }
 function openCanvasMenu(cx, cy) {
   const wx = mouse.wx, wy = mouse.wy;
+  if (tool === 'mol') { molMenu(cx, cy, wx, wy); return; }
   if (tool === 'select') {
     const hit = topHit(wx, wy);
     if (hit && !selection.has(hit.id)) setSelection([hit.id]);
   }
   const has = selection.size > 0;
   const items = [];
+  const one = selection.size === 1 ? selectedObjs()[0] : null;
+  if (isContainer(one)) items.push(...containerItems(one, cx, cy), '-');
+  else if (one && one.type === 'mol') items.push({ label: 'Pick atoms (chem select)', fn: () => enterChem(one, wx, wy) }, { label: 'Write its formula', fn: () => { pushUndo(); formulaTextFor(one); touch(); } }, '-');
+  else if (one && one.type === 'text') items.push({ label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
     { label: 'Bring to front', fn: () => reorderSelection(true) },
@@ -882,17 +1512,25 @@ function openCanvasMenu(cx, cy) {
 }
 document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#menu, #bgPop, #bgBtn')) hideMenus();
+  if (!molInput.hidden && e.target !== molInput && e.target !== canvas) closeMolInput(true);
 }, true);
 
 // ---------------------------------------------------------------- tools & side panel
 function setTool(t) {
   if (modal) confirmModal();
   finishTextEdit();
+  const changed = tool !== t;
   tool = t;
+  // TV mode has no hint line: say how the chemistry tools work, and open the matching Lab page
+  if (tvMode && (t === 'mol' || t === 'stamp')) {
+    setLabSub(t === 'mol' ? 'mol' : 'glass');
+    if (changed) toast(TV_HINTS[t], 5000);
+  }
   $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t !== 'select' && selection.size) selection.clear();
-  hoverId = null;
-  selectionChanged();
+  if (t !== 'mol') { chemSel.atoms.clear(); chemSel.bonds.clear(); closeMolInput(false); }
+  hoverId = null; chemHover = null;
+  selectionChanged(); chemSelChanged();
   updateCursor(); updateHint(); updateCubeFace();
 }
 // show only the side-panel parts that matter for the current tool / selection
@@ -906,10 +1544,21 @@ function updatePanels() {
   const fOn = texts.length ? !!texts[0].chem : formulaOn;
   $$('[data-formula]').forEach(b => b.classList.toggle('on', (b.dataset.formula === '1') === fOn));
   $('#stampPanel').hidden = tool !== 'stamp';
+  const mols = tool === 'mol' ? targetMols() : sel.filter(o => o.type === 'mol'), cont = selectedContainer();
+  $('#molPanel').hidden = !(tool === 'mol' || mols.length || cont);
+  let info = '';
+  if (mols.length) info = mols.slice(0, 3).map(molInfoText).join('\n');
+  else if (cont) info = cont.contents && cont.contents.length ? 'Inside: ' + Chem.formatChem(Rx.describe(cont.contents)) + '\nTap a formula below to add it' : 'Tap a formula below to put it in';
+  else if (tool === 'mol') info = 'Tap the board and type a formula (NH3), or tap a formula text to turn it into a molecule.';
+  $('#molInfo').textContent = info;
+  const st = mols.length ? mols[0].style || 'letters' : molStyle, lp = mols.length ? !!mols[0].lp : molLP;
+  $$('[data-molstyle]').forEach(b => b.classList.toggle('on', b.dataset.molstyle === st));
+  $('#molLP').classList.toggle('on', lp);
+  $$('[data-elmode]').forEach(b => b.classList.toggle('on', b.dataset.elmode === molElemMode));
 }
 function updateCursor() {
   canvas.style.cursor = drag && (drag.mode === 'pan') ? 'grabbing'
-    : { hand: 'grab', pen: 'crosshair', eraser: 'none', line: 'crosshair', arrow: 'crosshair', rect: 'crosshair', ellipse: 'crosshair', text: 'text', select: 'default', stamp: 'copy' }[tool];
+    : { hand: 'grab', pen: 'crosshair', eraser: 'none', line: 'crosshair', arrow: 'crosshair', rect: 'crosshair', ellipse: 'crosshair', text: 'text', select: 'default', stamp: 'copy', mol: 'default' }[tool];
 }
 function setFormula(on) {
   const texts = tool === 'select' ? selectedObjs().filter(o => o.type === 'text') : [];
@@ -944,19 +1593,28 @@ function sizeKey() {
   if (tool !== 'select') return tool === 'hand' ? 'pen' : tool;   // stamp tool uses toolSize.stamp (line width)
   const s = selectedObjs();
   if (s.length && s.every(o => o.type === 'text')) return 'text';
+  if (s.length && s.every(o => o.type === 'mol')) return 'mol';
   return 'pen';
 }
 function syncSizeUI() {
   const k = sizeKey(), sel = tool === 'select' ? selectedObjs() : [];
   let val = toolSize[k];
-  if (sel.length) val = Math.round(sel[0].size);
-  $('#size').max = k === 'text' ? 200 : 100;
+  if (sel.length) val = Math.round(k === 'mol' ? sel[0].fs : sel[0].size);
+  const tm = tool === 'mol' ? targetMols() : [];
+  if (tm.length) val = Math.round(tm[0].fs);
+  $('#size').max = k === 'text' ? 200 : k === 'mol' ? 120 : 100;
   $('#size').value = val; $('#sizeVal').textContent = val;
-  $('#sizeName').textContent = k === 'text' ? 'Text size' : k === 'eraser' ? 'Eraser size' : 'Line width';
+  $('#sizeName').textContent = k === 'text' ? 'Text size' : k === 'eraser' ? 'Eraser size' : k === 'mol' ? 'Atom size' : 'Line width';
   updatePanels();
 }
 $('#size').addEventListener('input', e => {
   const v = +e.target.value; $('#sizeVal').textContent = v;
+  if (sizeKey() === 'mol') {
+    const tm = targetMols();
+    if (tm.length) { pushUndo('size'); for (const o of tm) { const b = boxOf(o); scaleObj(o, b.x + b.w / 2, b.y + b.h / 2, v / o.fs, v / o.fs); } touch(); }
+    else { toolSize.mol = v; savePrefs(); }
+    return;
+  }
   if (tool === 'select' && selection.size) {
     pushUndo('size');
     for (const o of selectedObjs()) o.size = v;
@@ -968,6 +1626,7 @@ function setColor(c) {
   $('#colorPick').value = c; $('#colorNow').style.background = c;
   $$('#swatches .swatch').forEach(s => s.classList.toggle('on', s.dataset.c.toLowerCase() === c.toLowerCase()));
   if (tool === 'select' && selection.size) { pushUndo('color'); for (const o of selectedObjs()) o.color = c; touch(); }
+  if (tool === 'mol' && targetMols().length) { pushUndo('color'); for (const o of targetMols()) o.color = c; touch(); }
   if (editingObj) { editingObj.color = c; placeTextEditor(); }
   updateCubeFace();
   savePrefs();
@@ -1013,7 +1672,7 @@ function setFill(f) {
   if (tool === 'select') {
     const shapes = selectedObjs().filter(o => BOXY.has(o.type));
     // stamps: the liquid takes the current color, so pick a color then press Light/Solid to recolor it
-    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; if (o.type === 'stamp') o.liquid = color; }); touch(); }
+    if (shapes.length) { pushUndo(); shapes.forEach(o => { o.fill = f; if (o.type === 'stamp') { o.liquid = o.liquid0 = liquidOf(o.kind, color); if (o.contents) refreshLook(o); } }); touch(); }
   }
 }
 $$('[data-fill]').forEach(b => b.addEventListener('click', () => setFill(b.dataset.fill)));
@@ -1169,7 +1828,7 @@ function normalizePage(p) {
     id: typeof p.id === 'string' ? p.id : uid(),
     bg: /^#[0-9a-f]{6}$/i.test(p.bg || '') ? p.bg : '#ffffff',
     pattern: ['none', 'dots', 'grid', 'lines'].includes(p.pattern) ? p.pattern : 'none',
-    objects: Array.isArray(p.objects) ? p.objects.filter(o => o && typeof o.type === 'string').map(o => ({ ...o, id: o.id || uid() })) : [],
+    objects: Array.isArray(p.objects) ? p.objects.filter(o => o && typeof o.type === 'string' && (o.type !== 'mol' || (Array.isArray(o.atoms) && Array.isArray(o.bonds)))).map(o => ({ ...o, id: o.id || uid() })) : [],
     view: p.view && isFinite(p.view.z) ? { px: +p.view.px || 0, py: +p.view.py || 0, z: clamp(+p.view.z, 0.05, 30) } : { px: 0, py: 0, z: 1 },
   };
 }
@@ -1232,7 +1891,7 @@ $('#bigBtn').addEventListener('click', () => setTV(!tvMode));
 // ---------------------------------------------------------------- TV mode: the floating cube
 // The normal toolbar pieces are moved (not copied) into the cube's tabs, so every button keeps working.
 const cube = $('#cube'), cubeBtn = $('#cubeBtn'), cubePanel = $('#cubePanel');
-const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], lab: ['#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
+const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], lab: ['#molPanel', '#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
 const moved = [];   // [element, oldParent, oldNextSibling] in move order
 function setTV(on) {
   finishInteractions(); hideMenus();
@@ -1251,6 +1910,7 @@ function setTV(on) {
   }
   cube.hidden = !on;
   setCubeTab(cubeTab);
+  chemSelChanged();
   savePrefs();
   resize(); placeCube();
   requestAnimationFrame(() => { resize(); placeCube(); buildPageStrip(); });
@@ -1267,6 +1927,28 @@ function setCubePin(on) {
   savePrefs();
 }
 $('#cubePin').addEventListener('click', () => setCubePin(!cubePinned));
+// the Lab tab shows one page at a time so nothing ends up below the fold
+let labSub = 'mol';
+function setLabSub(v) {
+  labSub = v;
+  cubePanel.querySelector('.cubeTab[data-tab="lab"]').dataset.lab = v;
+  $$('#labSwitch [data-lab]').forEach(b => b.classList.toggle('on', b.dataset.lab === v));
+  if (cubeOpen()) placeCube();
+}
+$$('#labSwitch [data-lab]').forEach(b => b.addEventListener('click', () => setLabSub(b.dataset.lab)));
+setLabSub('mol');
+$('#molMore').addEventListener('click', () => { setCubeTab('lab'); setLabSub('mol'); openCube(); });
+$('#selCtx').addEventListener('click', e => {
+  const one = selection.size === 1 ? selectedObjs()[0] : null;
+  if (!one) return;
+  const b = boxOf(one);
+  if (isContainer(one)) {
+    const r = e.currentTarget.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    const [sx, sy] = toScreen(b.x + b.w / 2, b.y);
+    showMenu(r.left, r.bottom + 6, containerItems(one, sx + sr.left, sy + sr.top));
+  } else if (one.type === 'mol') enterChem(one, b.x - 1e6, b.y - 1e6);
+  else if (one.type === 'text') textToMolecules(one);
+});
 function applyCubeSize() {
   cubePanel.style.width = cubeSize ? clamp(cubeSize.w, 220, Math.max(220, W - 72)) + 'px' : '';
   cubePanel.style.height = cubeSize && cubeSize.h ? clamp(cubeSize.h, 120, Math.max(120, H - 8)) + 'px' : '';
@@ -1373,10 +2055,11 @@ addEventListener('keydown', e => {
   }
   if (e.shiftKey && k === 'd') { e.preventDefault(); duplicateSelection(true); return; }
   if (k === 'g' || k === 's' || k === 'r') { if (selection.size) { e.preventDefault(); startModal(k.toUpperCase()); } return; }
+  if (tool === 'mol' && (k === 'x' || k === 'delete' || k === 'backspace')) { e.preventDefault(); deleteChem(); return; }
   if (k === 'x' || k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSelection(); return; }
   if (k === 'a' && e.altKey) { e.preventDefault(); setSelection([]); return; }
   if (k === 'a') { setTool('select'); setSelection(page().objects.map(o => o.id)); return; }
-  if (k === 'escape') { hideMenus(); setSelection([]); return; }
+  if (k === 'escape') { hideMenus(); setSelection([]); clearChemSel(); return; }
   if (k === 'home') { fitView(); return; }
   if (k === 'pageup') { e.preventDefault(); gotoPage(current - 1); return; }
   if (k === 'pagedown') { e.preventDefault(); gotoPage(current + 1); return; }
@@ -1397,7 +2080,12 @@ const TOOL_HINTS = {
   line: 'Drag to draw a line (Shift = 45° steps)', arrow: 'Drag to draw an arrow (Shift = 45° steps)',
   rect: 'Drag to draw a rectangle (Shift = square)', ellipse: 'Drag to draw an ellipse (Shift = circle)',
   text: 'Click to type · click outside or Esc to finish · click text to edit it · Formula: H2O → H₂O, Fe^3+ → Fe³⁺, -> → →, \\Delta → Δ',
-  stamp: 'Tap to place the lab stamp · drag to set its size · Fill Light/Solid adds liquid in the current color',
+  stamp: 'Tap to place the lab stamp · drag to set its size · Fill Light/Solid adds liquid in the current color · drop molecules into it to mix',
+  mol: 'Chem select: tap the board and type NH3 · tap a formula text to turn it into a molecule · tap atoms/bonds to pick them, drag to move · box-drag picks many · double-tap = whole molecule · tap a picked bond again: single/double/triple · drop a molecule into a beaker to mix',
+};
+const TV_HINTS = {
+  mol: 'Tap the board and type a formula (NH3) · tap a text formula to make it a molecule · tap an atom to pick it · hold for more',
+  stamp: 'Tap the board to place glassware · cube → Lab → Glassware picks the kind and the liquid · drop molecules in to mix',
 };
 function updateHint() {
   let t;
@@ -1407,9 +2095,9 @@ function updateHint() {
   $('#hint').textContent = t;
 }
 let toastTimer = 0;
-function toast(msg) {
+function toast(msg, ms = 1800) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
 // ---------------------------------------------------------------- boot
@@ -1426,6 +2114,7 @@ resize();
 pages[0].view = { px: W / 2, py: H / 2, z: 1 };
 buildPalettes();
 buildStampGrid();
+buildMolPanel();
 setFill(fillMode);
 setTool('pen');
 // TV mode: remembered choice, otherwise on for touch-first screens

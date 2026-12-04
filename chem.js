@@ -22,8 +22,15 @@ function formatChem(raw) {
   s = s.replace(/\^\{([^}]*)\}/g, (m, g) => mapRun(g, SUP)).replace(/_\{([^}]*)\}/g, (m, g) => mapRun(g, SUB));
   s = s.replace(/\^(\d+[+-]?|[+-]|[A-Za-z])/g, (m, g) => mapRun(g, SUP));
   s = s.replace(/_(\d+|[A-Za-z])/g, (m, g) => mapRun(g, SUB));
-  // ion charges written without ^ :  Fe3+  Na+  Cl-  e-   (only at the end of a formula)
-  s = s.replace(/([A-Za-z)\]])(\d*[+-])(?=$|[\s,;.)\]]|[→⇌↔←])/gm, (m, a, g) => a + mapRun(g, SUP));
+  // ion charges written without ^ (only at the end of a formula):  Fe3+ -> Fe³⁺, Cl- -> Cl⁻,
+  // NH4+ -> NH₄⁺, SO42- -> SO₄²⁻ (one element: the number is the charge; several: the last digit is)
+  s = s.replace(/(^|[^A-Za-z)\]])([A-Za-z(\[][A-Za-z0-9()\[\]]*?)(\d*)([+-])(?=$|[\s,;.)\]]|[→⇌↔←]|\((?:aq|s|l|g)\))/gm, (m, pre, body, d, sign) => {
+    if (!/[A-Za-z)\]]$/.test(body)) return m;
+    const caps = (body.match(/[A-Z]/g) || []).length;
+    if (caps <= 1 && !/\d|[()\[\]]/.test(body)) return pre + body + mapRun(d + sign, SUP);
+    if (d.length >= 2) return pre + body + mapRun(d.slice(0, -1), SUB) + mapRun(d.slice(-1) + sign, SUP);
+    return pre + body + mapRun(d, SUB) + mapRun(sign, SUP);
+  });
   // atom counts: H2O, (OH)2, [Fe(CN)6]
   s = s.replace(/([A-Za-z)\]])(\d+)/g, (m, a, g) => a + mapRun(g, SUB));
   // hydrate dot: CuSO₄.5H₂O -> CuSO₄·5H₂O
@@ -154,14 +161,43 @@ function drawStamp(c, o) {
     c.fillStyle = o.liquid || '#4dabf7';
     c.globalAlpha = o.fill === 'light' ? 0.35 : 0.85;
     c.fillRect(-w / 2, -h / 2 + h * (S.liquidTop || 0) / 100, w, h);
+    c.globalAlpha = 1;
+    if (o.solid) {   // precipitate / undissolved solid sitting on the bottom
+      const top = h / 2 - h * 0.13;
+      c.fillStyle = o.solid; c.fillRect(-w / 2, top, w, h);
+      c.fillStyle = 'rgba(0,0,0,0.18)';
+      for (let i = 0; i < 14; i++) c.fillRect(-w / 2 + w * ((i * 37) % 100) / 100, top + (h * 0.13) * ((i * 53) % 100) / 100, Math.max(1, w * 0.02), Math.max(1, w * 0.02));
+    }
+    if (o.gas) {     // fizzing bubbles
+      c.strokeStyle = 'rgba(25,60,95,0.55)'; c.lineWidth = Math.max(0.8, w * 0.012);
+      const lt = -h / 2 + h * (S.liquidTop || 0) / 100;
+      for (let i = 0; i < 9; i++) {
+        const bx = -w * 0.3 + w * 0.6 * ((i * 41) % 100) / 100, by = lt + (h / 2 - lt) * (0.1 + 0.8 * ((i * 67) % 100) / 100);
+        c.beginPath(); c.arc(bx, by, Math.max(1.2, w * (0.025 + 0.02 * (i % 3))), 0, Math.PI * 2); c.stroke();
+      }
+    }
     c.restore();
   }
   if (S.fx) S.fx(c, path);
   c.strokeStyle = o.color; c.lineWidth = o.size; c.lineCap = 'round'; c.lineJoin = 'round';
   path(S.draw); c.stroke();
   if (S.marks) { path(S.marks); c.lineWidth = Math.max(0.5, o.size * 0.6); c.stroke(); }
+  if (o.contents && o.contents.length) {   // what is inside, written under the glassware
+    let t = o.contents.map(x => x.label + (x.state === 's' ? '(s)' : '')).join(', ');
+    if (t.length > 60) t = t.slice(0, 58) + '…';
+    const fs = Math.max(7, Math.min(28, Math.max(w, 60) * 0.16));
+    c.fillStyle = o.color; c.font = `${fs}px "Segoe UI", system-ui, -apple-system, Arial, sans-serif`;
+    c.textAlign = 'center'; c.textBaseline = 'top';
+    c.fillText(formatChem(t), 0, h / 2 + fs * 0.35);
+  }
   c.restore();
 }
+/** height of the contents label under a stamp (so things placed below it don't overlap) */
+function labelHeight(o) {
+  if (!o.contents || !o.contents.length) return 0;
+  const w = Math.abs(o.x2 - o.x1);
+  return Math.max(7, Math.min(28, Math.max(w, 60) * 0.16)) * 1.6;
+}
 
-window.BoardChem = { formatChem, STAMPS, STAMP_ORDER, drawStamp };
+window.BoardChem = { formatChem, STAMPS, STAMP_ORDER, drawStamp, labelHeight };
 })();
