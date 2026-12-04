@@ -22,6 +22,7 @@ Ink.setSamples(load(INK_KEY, {}));
 let train = load(TRAIN_KEY, {});                              // char -> [strokes as flat 0–100 lists]
 let stats = load(STATS_KEY, { done: 0, hist: [], chars: {} });  // chars: char -> [seen, right, {read as: times}]
 if (!Array.isArray(stats.hist)) stats = { done: 0, hist: [], chars: {} };
+Ink.setBias(stats.chars);
 
 // upper and lower case of these look the same, so they are one character to learn
 const SAME_CASE = new Set('CKOPSUVWXZY'.split(''));
@@ -42,7 +43,10 @@ const IONS = ['Fe^3+', 'Fe^2+', 'Cu^2+', 'Na^+', 'Cl^-', 'OH^-', 'SO4^2-', 'NO3^
 const STATES = ['NaCl(aq)', 'H2O(l)', 'CO2(g)', 'AgCl(s)', 'Cu(s)', 'HCl(aq)', 'O2(g)', 'Br2(l)', 'CaCO3(s)', 'NaOH(aq)', 'H2(g)', 'Hg(l)', 'PbI2(s)', 'NH3(g)'];
 const EQUATIONS = ['2H2 + O2 -> 2H2O', 'N2 + 3H2 <=> 2NH3', 'CaCO3 -> CaO + CO2', 'Zn + 2HCl -> ZnCl2 + H2', 'Ag^+ + Cl^- -> AgCl',
   'CH4 + 2O2 -> CO2 + 2H2O', 'H^+ + OH^- -> H2O', 'Mg + 2HCl -> MgCl2 + H2', '2Na + Cl2 -> 2NaCl', 'C + O2 -> CO2', 'Fe + S -> FeS', 'Cu^2+ + 2e^- -> Cu'];
+const MATH = ['3+4=', '12-5=', '6×7=', '8÷2=', 'x^(2)', '2x+3=11', '(1)/(2)', '(3)/(4)+1=', 'n=?', 'P=2atm', 'V=5L', 'T=300K', '5cm', 'PV=nRT',
+  '(5kg)/(2L)=', 'm=18g', 'y=2x+1', '√(16)=', '2^(10)=', '9.8m/s', 'x=?', '0.5mol', '(m)/(M)', '100cm=1m', '(2+3)×4=', '25°C', 'a^(2)+b^(2)', '7×8=', '45÷9=', 'c=?'];
 const HINTS = {
+  math: 'Fractions one above the other, powers small and raised — like on paper.',
   random: 'Write each character the same size, side by side.',
   formula: 'Small numbers sit low after the letter, like a real formula.',
   ion: 'Write the charge small and raised, after the formula.',
@@ -58,7 +62,7 @@ function weakest() {   // characters read wrong most often (and some never writt
   const all = Object.entries(stats.chars).filter(([, v]) => v[0] > v[1]).map(([ch, v]) => [ch, (v[0] - v[1] + 1) / (v[0] + 2)]).sort((a, b) => b[1] - a[1]);
   return all.map(a => a[0]);
 }
-const POOLS = { formula: FORMULAS, ion: IONS, state: STATES, equation: EQUATIONS };
+const POOLS = { formula: FORMULAS, ion: IONS, state: STATES, equation: EQUATIONS, math: MATH };
 function nextPrompt(mode) {
   if (mode === 'weak' || (mode === 'mixed' && R() < 0.35)) {
     const weak = weakest().slice(0, 6), unseen = [...UP, ...DIG].filter(c => !stats.chars[c]);
@@ -71,7 +75,7 @@ function nextPrompt(mode) {
     if (mode === 'weak') return { text: randomCode(), kind: 'random' };
   }
   let kind = mode;
-  if (mode === 'mixed' || mode === 'weak') { const r = R(); kind = r < 0.3 ? 'random' : r < 0.6 ? 'formula' : r < 0.8 ? 'ion' : r < 0.9 ? 'state' : 'equation'; }
+  if (mode === 'mixed' || mode === 'weak') { const r = R(); kind = r < 0.28 ? 'random' : r < 0.52 ? 'formula' : r < 0.68 ? 'ion' : r < 0.76 ? 'state' : r < 0.86 ? 'equation' : 'math'; }
   return { text: kind === 'random' ? randomCode() : pick(POOLS[kind]), kind };
 }
 
@@ -124,10 +128,22 @@ window.addEventListener('resize', sizePad);
 
 // ------------------------------------------------------------ checking what was written
 let mode = load(MODE_KEY, { m: 'mixed' }).m, prompt = null;
-const fmt = (text, kind) => kind === 'random' ? text : Chem.formatChem(text);
+const fmt = (text, kind) => kind === 'random' ? text : kind === 'math' ? window.BoardMath.plain(text) : Chem.formatChem(text);
+function showPrompt() {   // math is drawn as it is written: stacked fractions, raised powers
+  const el = $('#prompt');
+  if (prompt.kind !== 'math' || !window.BoardMath) { el.textContent = fmt(prompt.text, prompt.kind); return; }
+  el.textContent = '';
+  const cv = document.createElement('canvas'), c = cv.getContext('2d'), size = parseFloat(getComputedStyle(el).fontSize) || 28, dpr = window.devicePixelRatio || 1;
+  const font = getComputedStyle(el).fontFamily, L = window.BoardMath.layout(c, prompt.text, size, font);
+  cv.width = Math.ceil(L.w * dpr) + 4; cv.height = Math.ceil(L.h * dpr) + 4;
+  cv.style.width = (cv.width / dpr) + 'px'; cv.style.height = (cv.height / dpr) + 'px'; cv.style.verticalAlign = 'middle';
+  c.setTransform(dpr, 0, 0, dpr, 2, 2); c.fillStyle = getComputedStyle(el).color; L.draw(c, 0, 0);
+  el.append(cv);
+  el.title = fmt(prompt.text, 'math');
+}
 function newPrompt() {
   prompt = nextPrompt(mode);
-  $('#prompt').textContent = fmt(prompt.text, prompt.kind);
+  showPrompt();
   $('#hint').textContent = (prompt.focus ? 'Practising ' + prompt.focus + ' · ' : '') + (HINTS[prompt.kind] || '');
   strokes = []; cur = null; drawPad();
 }
@@ -171,10 +187,62 @@ function forceAlign(items, want) {
   for (let i = n, k = m; k > 0; k--) { const len = from[i][k]; groups.unshift(raw.slice(i - len, i).flat()); chars.unshift(fit(i - len, i, want[k - 1]).read); i -= len; }
   return { groups, chars };
 }
+/** which character of the old text each character of the new text came from (a cheapest edit path) */
+function alignText(a, b) {
+  const n = a.length, m = b.length, D = Array.from({ length: n + 1 }, (_, i) => { const r = new Array(m + 1).fill(0); r[0] = i; return r; });
+  for (let j = 0; j <= m; j++) D[0][j] = j;
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) D[i][j] = Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const map = new Array(n).fill(-1);
+  for (let i = n, j = m; i > 0 && j > 0;) {
+    if (D[i][j] === D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { map[i - 1] = j - 1; i--; j--; }
+    else if (D[i][j] === D[i - 1][j] + 1) i--;
+    else j--;
+  }
+  return map;
+}
+function checkMath(items) {
+  let lines = [];
+  try { lines = Ink.recognizeMath(items); } catch (e) { console.error(e); }
+  const read = lines.map(l => l.text).join(' ');
+  const norm = t => t.replace(/\s/g, '').replace(/\*/g, '×');
+  const bare = t => norm(t).replace(/[\^_()]/g, '');
+  const ok = norm(read) === norm(prompt.text), okChars = bare(read) === bare(prompt.text);
+  // each character read, lined up with the one it should have been
+  let off = 0;
+  const leaves = [];
+  for (const L of lines) { for (const l of L.leaves) leaves.push({ ...l, pos: l.pos + off }); off += L.text.length + 1; }
+  const map = alignText(read, prompt.text);
+  stats.done++;
+  stats.hist.push(ok ? 1 : 0); if (stats.hist.length > 60) stats.hist.shift();
+  const chips = [], gs = [], olds = [], wants = [];
+  let kept = 0;
+  for (const l of leaves) {
+    const j = map[l.pos], w = j >= 0 ? prompt.text[j] : null;
+    if (!w || !w.trim() || !l.refs.length) continue;
+    const k = keyOf(w), right = sameChar(l.ch, w) || lookSame(l.ch, w);
+    const st = stats.chars[k] || (stats.chars[k] = [0, 0, {}]);
+    st[0]++; if (right) st[1]++; else st[2][l.ch] = (st[2][l.ch] || 0) + 1;
+    chips.push({ w, got: l.ch, right });
+    const g = l.refs.map(i => strokes[i]);
+    const list = train[k] || (train[k] = []);
+    list.push(normalize(g)); if (list.length > PER_CHAR) list.shift();
+    kept++;
+    gs.push(g); olds.push(right ? w : l.ch); wants.push(w);
+  }
+  const learned = gs.length ? Ink.learn(gs, olds, wants, 12) : 0;
+  if (learned) store(INK_KEY, Ink.samples());
+  if (kept && !store(TRAIN_KEY, train)) toast('This device is out of room for more samples');
+  store(STATS_KEY, stats);
+  Ink.setBias(stats.chars);
+  showResult(read, ok, chips, kept ? 0 : 1, learned, kept, okChars);
+  updateStats();
+  newPrompt();
+}
 function check() {
   if (cur) endStroke();
   if (!strokes.length) { toast('Write it on the pad first'); return; }
   const items = strokes.map((pts, i) => ({ pts, ref: i }));
+  if (prompt.kind === 'math') { checkMath(items); return; }
   let lines = [];
   try { lines = Ink.recognize(items); } catch (e) { console.error(e); }
   const read = lines.map(l => l.text).join(' ');
@@ -218,6 +286,7 @@ function check() {
     if (!store(TRAIN_KEY, train)) toast('This device is out of room for more samples');
   }
   store(STATS_KEY, stats);
+  Ink.setBias(stats.chars);
   showResult(read, ok, chips, want ? 0 : seen, learned, kept, okChars);
   updateStats();
   newPrompt();
@@ -229,7 +298,7 @@ function showResult(read, ok, chips, unlined, learned, kept, okChars) {
   let note;
   if (ok) note = 'Read it right. ' + kept + ' character sample' + (kept === 1 ? '' : 's') + ' kept for training.';
   else if (unlined) {
-    const m = Ink.tokens(prompt.text).length;
+    const m = prompt.kind === 'math' ? prompt.text.length : Ink.tokens(prompt.text).length;
     note = 'Could not match your strokes to the characters one by one' + (unlined < m ? ': leave a little more space between them.' : ': keep the strokes of each character close together.') + ' Nothing learned from this one.';
   }
   else if (okChars) note = 'Every character was right, but a size or height was off: counts are small and low, charges small and raised.';
@@ -237,7 +306,7 @@ function showResult(read, ok, chips, unlined, learned, kept, okChars) {
   else note = 'Learned ' + learned + ' of your characters, so it reads them better next time.';
   box.innerHTML = '';
   const line = document.createElement('div'); line.className = 'read';
-  line.textContent = (ok ? '✓ ' : '✗ ') + (read ? (prompt.kind === 'random' ? read : Chem.formatChem(read)) : '(nothing)');
+  line.textContent = (ok ? '✓ ' : '✗ ') + (read ? fmt(read, prompt.kind) : '(nothing)');
   const sub = document.createElement('div'); sub.className = 'note';
   sub.textContent = (ok ? '' : 'You wrote ' + was + '. ') + note;
   box.append(line, sub);
@@ -291,49 +360,17 @@ function netInfo() {
 const wait = () => new Promise(r => setTimeout(r, 0));
 let training = false;
 async function trainNet() {
-  const base = NN.net();
-  if (!base || training) return;
-  const net = NN.Net.from(base.save());
-  const idx = new Map(net.classes.map((c, i) => [c, i]));
-  const mine = [];
-  for (const [ch, list] of Object.entries(train)) if (idx.has(ch)) for (const f of list) mine.push({ y: idx.get(ch), s: f.map(unflat) });
-  if (mine.length < 8) { toast('Write a few more first: ' + (8 - mine.length) + ' more characters'); return; }
+  if (!NN.net() || training) return;
+  const total = Object.values(train).reduce((n, l) => n + l.length, 0);
+  if (total < 8) { toast('Write a few more first: ' + (8 - total) + ' more characters'); return; }
   training = true; $('#train').disabled = true;
-  const log = $('#trainLog'), bar = $('#trainBar');
-  const right = (n, set) => set.filter(m => { const p = n.forward(NN.features(m.s)); let b = 0; for (let k = 1; k < p.length; k++) if (p[k] > p[b]) b = k; return lookSame(n.classes[b], n.classes[m.y]); }).length;
-  const before = Math.round(right(net, mine) / mine.length * 100);
-  // replay: random scribbles of every character, so it does not forget the ones you did not write
-  const r = NN.rng((Date.now() % 100000) + 7), single = net.classes.filter(c => Ink.GLYPHS[c]);
-  const replay = () => { const ch = r.pick(single), seeds = Ink.SEED[ch]; const src = seeds && r() < 0.4 ? r.pick(seeds).map(unflat) : r.pick(Ink.GLYPHS[ch]); return { x: NN.features(NN.synth(src, r, 0.3 + r() * 1.1)), y: idx.get(ch) }; };
-  const ROUNDS = 10, t0 = performance.now();
-  let loss = 0;
-  for (let round = 0; round < ROUNDS; round++) {
-    const set = [];
-    for (const m of mine) { set.push({ x: NN.features(m.s), y: m.y }); for (let k = 0; k < 3; k++) set.push({ x: NN.features(NN.synth(m.s, r, 0.25 + r() * 0.5)), y: m.y }); }
-    const nr = Math.max(300, mine.length * 2);
-    for (let k = 0; k < nr; k++) set.push(replay());
-    for (let i = set.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [set[i], set[j]] = [set[j], set[i]]; }
-    let l = 0, nb = 0;
-    for (let i = 0; i < set.length; i += 16) {
-      l += net.train(set.slice(i, i + 16), round < ROUNDS * 0.7 ? 0.0006 : 0.0002); nb++;
-      if (nb % 12 === 0) { bar.style.width = ((round + i / set.length) / ROUNDS * 100).toFixed(1) + '%'; await wait(); }
-    }
-    loss = l / nb;
-    log.textContent = `round ${round + 1}/${ROUNDS} · ${set.length} examples · loss ${loss.toFixed(3)}`;
-    await wait();
-  }
-  const after = Math.round(right(net, mine) / mine.length * 100);
-  // and it still reads everything else: fresh scribbles, old network against the new one
-  const others = Array.from({ length: 400 }, replay);
-  const top = (n, x) => { const p = n.forward(x); let b = 0; for (let k = 1; k < p.length; k++) if (p[k] > p[b]) b = k; return b; };
-  const restOld = Math.round(others.filter(o => lookSame(base.classes[top(base, o.x)], net.classes[o.y])).length / others.length * 100);
-  const restNew = Math.round(others.filter(o => lookSame(net.classes[top(net, o.x)], net.classes[o.y])).length / others.length * 100);
+  const log = $('#trainLog'), bar = $('#trainBar'), t0 = performance.now();
+  const res = await NN.fineTune(train, { glyphs: Ink.GLYPHS, seeds: Ink.SEED, stats, rounds: 10,
+    onProgress: (f, text) => { bar.style.width = (f * 100).toFixed(1) + '%'; if (text) log.textContent = text; } });
   bar.style.width = '100%';
-  const saved = store(NN.KEY, net.save());
-  if (saved) {
-    store(META_KEY, { samples: mine.length, before, after, at: Date.now() });
-    NN.setNet(net);
-    log.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s\nyour samples read right: ${before}% → ${after}%\nrandom scribbles of every character: ${restOld}% → ${restNew}%`;
+  if (!res) log.textContent = 'Write a few more characters first.';
+  else if (NN.keep(res)) {
+    log.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s\nyour samples read right: ${res.before}% → ${res.after}%\nrandom scribbles of every character: ${res.restOld}% → ${res.restNew}%`;
     toast('The network learned your handwriting');
   } else log.textContent = 'Trained, but this device has no room to keep it.';
   training = false; $('#train').disabled = false;
@@ -372,7 +409,12 @@ document.addEventListener('keydown', e => {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('#undo').click(); }
 });
 // samples taught on the board in another tab
-window.addEventListener('storage', e => { if (e.key === INK_KEY) Ink.setSamples(load(INK_KEY, {})); });
+window.addEventListener('storage', e => {
+  if (e.key === INK_KEY) Ink.setSamples(load(INK_KEY, {}));
+  else if (e.key === TRAIN_KEY) train = load(TRAIN_KEY, train);
+  else if (e.key === STATS_KEY) { stats = load(STATS_KEY, stats); Ink.setBias(stats.chars); updateStats(); }
+  else if (e.key === NN.KEY) { NN.load(); netInfo(); }
+});
 
 sizePad();
 newPrompt();

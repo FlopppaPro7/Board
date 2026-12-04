@@ -453,7 +453,7 @@ body.tv #physbar .btn, body.tv #physbar select { height: 46px; min-width: 46px; 
 body.tv #physbar { bottom: 16px; font-size: 16px; }
 
 /* ---------- add-ons ---------- */
-body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"], body:not(.addon-chemplus) [data-addon="chemplus"] { display: none !important; }
+body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"], body:not(.addon-chemplus) [data-addon="chemplus"], body:not(.addon-math) [data-addon="math"] { display: none !important; }
 /* Chem+ */
 .cpTabs { align-items: center; }
 .cpTag { font-size: 0.72em; font-weight: 700; color: #7048e8; background: #f3f0ff; border: 1px solid #d0bfff; border-radius: 5px; padding: 1px 5px; }

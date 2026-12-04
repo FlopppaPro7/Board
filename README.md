@@ -4,10 +4,11 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 
 ## Features
 - Tools: select/move, hand (pan), pen, eraser, line, arrow, rectangle, ellipse, text
-- **Add-ons**: Chemistry, Chem+, Physics and Handwriting to text are off until you turn them on, so the board starts simple.
+- **Add-ons**: Chemistry, Chem+, Physics, Math notes and Handwriting to text are off until you turn them on, so the board starts simple.
   Press **Add-ons** in the top bar (in TV mode: the puzzle-piece tab in the cube, or hold the board → **Add-ons…**) and
   flip the switches. Turning one on adds its buttons: Chemistry adds the Lab stamps and Molecules tools (and the Lab tab
-  in TV mode) and the chemistry calculator; Chem+ (it turns Chemistry on too) adds the atom viewer and four calculator tabs; Physics adds the pendulum button among the tools; Handwriting adds
+  in TV mode) and the chemistry calculator; Chem+ (it turns Chemistry on too) adds the atom viewer and four calculator tabs; Physics adds the pendulum button among the tools; Math notes adds answers to
+  written math and the **Math** text style; Handwriting adds
   **To text** and **Train my handwriting…**. Turning one off only hides its buttons and keys: things already on the board
   keep working, and opening a board that uses an add-on that is off says where to turn it on. The choice is remembered.
 - Color palettes (Default, Markers, Pastel, Neon, Earth, Grayscale, Chalk) + custom picker + **My colors**
@@ -55,6 +56,24 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
     yellow one (air hole shut).
   - Hold the glassware → **Play the reaction again ▶**. Effects and Sound can be turned off in the Lab stamps panel or that
     menu. Reduced-motion settings skip the flash and shake.
+- **Math notes** (turn on **Math notes** in Add-ons): write math with the pen and end it with **=** — the answer appears
+  beside it in orange, a moment after you stop writing. No calculator box to type in.
+  - It reads fractions written one above the other, powers written small and raised (`x²`, `2¹⁰`), roots `√`, brackets,
+    `× ÷ + −`, decimals and units: `5 cm × 1 m / 100 cm =` → **0.05 m**, `3 kg × 9.8 m/s² =` → **29.4 N**,
+    `60 km / 2 h =` → **30 km/h**, `25 °C in K` → 298.15 K, `5 ft in cm`, `4/0 =` says it can't divide by zero.
+  - **Solve formulas by hand**: write what you know, one per line, and ask for the rest with **?**:
+    `P = 2 atm`, `V = 5 L`, `T = 300 K`, `PV = nRT`, `n = ?` → **0.406 mol** (from PV = nRT). `n = ? mmol` gives it in mmol.
+    It uses the formulas you wrote first, then ones it knows (PV = nRT, P₁V₁ = P₂V₂, n = m/M, c = n/V, q = mcΔT, ΔG = ΔH − TΔS,
+    F = ma, v = d/t, …) and checks the units fit. `x² − 4 = 0` then `x = ?` → 2 or −2.
+  - Typed text ending in `=` gets answered too. Change a number and the answers below it update; erase the `=` and its
+    answer goes. Drag an answer and it stays where you put it; type over it and it is yours.
+  - **Math** text style (next to Plain and Formula): `(1)/(2)` or `1/2` stand stacked, `x^2` rises, `√(x)` gets a root
+    sign, brackets grow around fractions — `x = (−b + √(b^2 − 4ac))/(2a)`. **To text** on handwritten math makes Math text.
+- **Atom shells (Bohr diagrams)** (Chemistry): hold the board → **Atom shells (Bohr)…** and type an element or ion (`Na`,
+  `Cl-`, `Fe3+`, `O2-`), or hold a text like `Mg^2+` or a molecule. It draws the nucleus (symbol and protons) with the
+  electrons on their shells — 2, 8, 8, 2 up to calcium, the real shells after that (Fe 2, 8, 14, 2; Cu 2, 8, 18, 1) —
+  and ions in brackets with their charge (a positive ion loses its outer electrons first: Fe³⁺ 2, 8, 13). Hold it for
+  **Next element**, **Lose / Gain an electron** and **Write its shells**.
 - **Handwriting → text**: write an equation with the pen, then box it with the Molecule tool (or select the strokes and press
   **To text**). It becomes formula text: `C3H8 + O2 -> CO2 + H2O`, `H3PO4(aq) + H2O(l) ⇌ H2PO4⁻(aq) + H3O⁺(aq)`.
   It reads letters, numbers, subscripts, raised charges (`Fe³⁺`, `e⁻`), + → ⇌ ↑ ↓, brackets and the state symbols
@@ -73,7 +92,13 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
     Characters it reads wrongly become examples for the reader straight away, and every character you write is kept
     as a training sample. **Train on my writing** then trains the network further on your samples, in the browser
     (a few seconds), checking it still reads every other character. Modes: Mixed, Letters & numbers, Formulas, Ions,
-    States, Equations and **My hardest** (the characters it gets wrong most). An open board picks up what it learned.
+    States, Equations, **Math** (`3+4=`, `x²`, stacked fractions, `P=2atm`, `n=?`…) and **My hardest** (the characters it
+    gets wrong most). An open board picks up what it learned.
+  - **It learns from every fix on the board too**: the characters you correct become samples, and a few seconds later the
+    network trains on them quietly in the background (it keeps the new network only if it still reads everything else
+    as well). It remembers which characters you get mixed up — `1 l I`, `0 O`, `x ×`, `2 z`, `5 S` — and leans towards what
+    you usually mean, and practises those pairs harder. Each sample is also copied slanted and stretched, so a few fixes
+    go a long way.
     **Back to the built-in network** and **Forget my handwriting** undo it.
   - Hold the text for **Balance the equation** (`C3H8 + O2 -> CO2 + H2O` → `C3H8 + 5O2 -> 3CO2 + 4H2O`, works with ions too),
     **Add states** (fills in the missing ones: water (l), gases (g), dissolved salts/acids/ions (aq), metals and
