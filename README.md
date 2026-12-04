@@ -55,6 +55,30 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   The liquid takes the indicator's colour (phenolphthalein, methyl orange, methyl red, bromothymol blue, litmus, universal).
   End points are marked on the curve; **Write result** writes the titre calculation (n = c × V, mole ratio, concentration).
   Hold any flask or beaker → **Titration…** to use it.
+- **Physics sandbox** (button **Physics** in the top bar; in TV mode it's in the cube's Tools tab). Draw with the normal tools,
+  press **▶ Play**, and the drawing falls, rolls, bounces and swings. **■ Stop** puts everything back; **Keep** leaves things
+  where they ended up (Undo puts them back). **Step** moves on 1/30 s; speed ¼× to 2× for slow motion.
+  - What moves: rectangles, ellipses (round = a rolling ball), lab stamps and closed pen shapes. Lines and open pen lines are
+    fixed ground (draw a ramp, a hill or a funnel). Text, molecules and graphs are ignored. Select a thing to change it:
+    **Moves / Fixed / Ignore**, and what it's **made of** (plastic, wood, metal, rubber, ice, super ball, balloon), which sets
+    its mass, friction and bounce. Fixed things are hatched like supports in a textbook.
+  - **Speed arrows:** an arrow that starts inside a shape is its starting speed (10 px of arrow = 1 m/s). The label shows
+    the speed before you play.
+  - **Connectors:** Rod, Rope, Spring, Hinge, Weld and Motor. Pick one, then tap: a rod, rope or spring gets two taps (one end
+    on empty board = fixed to the board); a hinge, weld or motor gets one tap where two things overlap (on one thing = pinned to
+    the board). Select a spring to set its stiffness, damping and rest length, or a motor to set its speed and direction.
+  - **World:** gravity (Earth, Moon, Mars, Jupiter, none), air resistance, floor (hatched line), walls at the screen edges.
+  - **Show:** velocity arrows, forces on the picked thing (weight W, normal N, friction f, tension T, as a free-body diagram),
+    trails, and numbers (mass, speed, height, kinetic and potential energy, momentum). The bar shows time and total energy.
+  - **Graphs:** **Graph: motion** (height and speed against time) or **Graph: energy** (KE, PE, total) of the picked thing.
+    The graph records while the simulation runs and keeps the data after Stop.
+  - While it runs: drag things to push or throw them, tap one to pick it, drag the board to look around. Space = play/pause,
+    Esc = stop.
+  - **Ready-made set-ups**, from basic to advanced: falling & bouncing, heavy vs light, ramp & friction, projectile,
+    collisions & momentum, dominoes, knock down the tower, pendulums, spring & mass, Newton's cradle, seesaw (lever),
+    car with motors, rope bridge, double pendulum, balloon on a string. Each opens on a new page with a short "try this".
+  - Scale: 1 m = 50 px of board. The engine (physics.js) is a small impulse solver with friction, bounce, soft joints and
+    stable stacking.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Style / Lab / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it
@@ -78,6 +102,7 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 | Key | Action |
 | --- | --- |
 | V P E L T H K M, 1–9, 0 | tools (K lab stamps, M molecules) |
+| Space / Esc (physics on) | play–pause / stop and put back |
 | G / S / R | move / scale / rotate selection (X/Y lock axis, Ctrl snaps, click/Enter confirm, Esc/right-click cancel) |
 | Shift+D | duplicate and move |
 | X / Delete | delete (in the Molecule tool: the picked atoms / bonds) |

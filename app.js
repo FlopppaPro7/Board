@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -89,7 +89,7 @@ let chemHover = null;        // { key, mol, atom | bond } under the pointer in c
 
 // ---------------------------------------------------------------- undo
 function snapshot() {
-  return JSON.stringify({ current, pages: pages.map(p => ({ id: p.id, bg: p.bg, pattern: p.pattern, objects: p.objects })) });
+  return JSON.stringify({ current, pages: pages.map(p => ({ id: p.id, bg: p.bg, pattern: p.pattern, phys: p.phys, objects: p.objects })) });
 }
 function restore(s) {
   const d = JSON.parse(s);
@@ -110,8 +110,8 @@ function pushUndo(key) {
   redoStack.length = 0;
   markDirty();
 }
-function undo() { finishInteractions(); if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); lastCoalesce.key = ''; markDirty(); }
-function redo() { finishInteractions(); if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); lastCoalesce.key = ''; markDirty(); }
+function undo() { if (physActive()) { physStop(); return; } finishInteractions(); if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); lastCoalesce.key = ''; markDirty(); }
+function redo() { if (physActive()) { physStop(); return; } finishInteractions(); if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); lastCoalesce.key = ''; markDirty(); }
 function markDirty() { if (!dirty) { dirty = true; updateTitle(); } }
 
 // ---------------------------------------------------------------- geometry
@@ -142,6 +142,7 @@ function textMetrics(o) {
 }
 function boxOf(o) {
   if (o.type === 'mol') return Mol.bounds(o);
+  if (o.type === 'joint') return jointBox(o);
   if (o.type === 'text') { const m = textMetrics(o); return { x: o.x, y: o.y, w: m.w, h: m.h }; }
   return { x: Math.min(o.x1, o.x2), y: Math.min(o.y1, o.y2), w: Math.abs(o.x2 - o.x1), h: Math.abs(o.y2 - o.y1) };
 }
@@ -179,6 +180,7 @@ function hitObj(o, x, y, tol) {
     case 'line': case 'arrow':
       return distSeg(x, y, o.x1, o.y1, o.x2, o.y2) <= tol + o.size / 2;
     case 'mol': return !!molHit(o, x, y, tol);
+    case 'joint': return hitJoint(o, x, y, tol);
     case 'graph': { const b = boxOf(o); return x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol; }
     case 'text': {
       const m = textMetrics(o), [lx, ly] = o.rot ? rotPt(x, y, o.x, o.y, -o.rot) : [x, y];
@@ -213,7 +215,8 @@ function topHit(x, y) {
 
 // ---------------------------------------------------------------- transforms
 function translateObj(o, dx, dy) {
-  if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) { o.pts[i] += dx; o.pts[i + 1] += dy; } }
+  if (o.type === 'joint') moveJointEnds(o, (x, y) => [x + dx, y + dy]);
+  else if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) { o.pts[i] += dx; o.pts[i + 1] += dy; } }
   else if (o.type === 'text') { o.x += dx; o.y += dy; }
   else if (o.type === 'mol') { for (const a of o.atoms) { a.x += dx; a.y += dy; } }
   else { o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; }
@@ -221,7 +224,8 @@ function translateObj(o, dx, dy) {
 function scaleObj(o, cx, cy, sx, sy) {
   const u = Math.sqrt(Math.abs(sx * sy)) || 0.01;
   const f = (x, y) => [cx + (x - cx) * sx, cy + (y - cy) * sy];
-  if (o.type === 'stroke') {
+  if (o.type === 'joint') moveJointEnds(o, f);
+  else if (o.type === 'stroke') {
     for (let i = 0; i < o.pts.length; i += 2) [o.pts[i], o.pts[i + 1]] = f(o.pts[i], o.pts[i + 1]);
     o.size = Math.max(0.3, o.size * u);
   } else if (o.type === 'line' || o.type === 'arrow') {
@@ -248,7 +252,8 @@ function scaleObj(o, cx, cy, sx, sy) {
   }
 }
 function rotateObj(o, cx, cy, a) {
-  if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) [o.pts[i], o.pts[i + 1]] = rotPt(o.pts[i], o.pts[i + 1], cx, cy, a); }
+  if (o.type === 'joint') moveJointEnds(o, (x, y) => rotPt(x, y, cx, cy, a));
+  else if (o.type === 'stroke') { for (let i = 0; i < o.pts.length; i += 2) [o.pts[i], o.pts[i + 1]] = rotPt(o.pts[i], o.pts[i + 1], cx, cy, a); }
   else if (o.type === 'line' || o.type === 'arrow') { [o.x1, o.y1] = rotPt(o.x1, o.y1, cx, cy, a); [o.x2, o.y2] = rotPt(o.x2, o.y2, cx, cy, a); }
   else if (o.type === 'text') { [o.x, o.y] = rotPt(o.x, o.y, cx, cy, a); o.rot = (o.rot || 0) + a; }
   else if (o.type === 'mol') { for (const t of o.atoms) [t.x, t.y] = rotPt(t.x, t.y, cx, cy, a); }   // labels stay upright
@@ -365,7 +370,10 @@ function drawObj(c, o) {
       Mol.draw(c, o, FONT);
       break;
     case 'graph':
-      drawGraph(c, o);
+      if (o.series) drawSeriesGraph(c, o); else drawGraph(c, o);
+      break;
+    case 'joint':
+      drawJoint(c, o);
       break;
   }
   c.restore();
@@ -391,8 +399,9 @@ function render() {
   ctx.fillStyle = p.bg; ctx.fillRect(0, 0, W, H);
   drawPattern(ctx, p, v, W, H);
   ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.px, dpr * v.py);
-  for (const o of p.objects) if (o !== editingObj) drawObj(ctx, o);
+  for (const o of p.objects) if (o !== editingObj && !phys.hidden.has(o.id)) drawObj(ctx, o);
   if (drawing) drawObj(ctx, drawing);
+  drawPhysWorld(ctx);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // overlays (screen space)
@@ -422,10 +431,11 @@ function render() {
     ctx.fillRect(x, y, Math.abs(mouse.sx - drag.sx), Math.abs(mouse.sy - drag.sy));
     ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(mouse.sx - drag.sx), Math.abs(mouse.sy - drag.sy));
   }
-  if (tool === 'eraser' && mouse.inside) {
+  if (tool === 'eraser' && mouse.inside && !physActive()) {
     ctx.strokeStyle = isDark(p.bg) ? '#fff' : '#333'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(mouse.sx, mouse.sy, toolSize.eraser, 0, Math.PI * 2); ctx.stroke();
   }
+  drawPhysOverlay(ctx);
 }
 
 // ---------------------------------------------------------------- selection helpers
@@ -444,6 +454,7 @@ function selectionChanged() {
   if (tvMode && isContainer(one)) setLabSub('mol');
   if (one && one.titr && isContainer(one)) titId = one.id;
   try { titInfo(); } catch { /* not ready yet */ }
+  try { physSelUI(); } catch { /* not ready yet */ }
   syncSizeUI();
   requestRender();
 }
@@ -457,7 +468,8 @@ function duplicateSelection(grab) {
   if (!selection.size) return;
   pushUndo();
   const off = grab ? 0 : 20 / page().view.z;
-  const copies = selectedObjs().map(o => { const c = clone(o); c.id = uid(); translateObj(c, off, off); return c; });
+  const src = selectedObjs(), copies = src.map(o => { const c = clone(o); c.id = uid(); translateObj(c, off, off); return c; });
+  remapJoints(copies, src.map((o, i) => [o.id, copies[i].id]));
   page().objects.push(...copies);
   setSelection(copies.map(c => c.id)); touch();
   if (grab) startModal('G', true);
@@ -474,6 +486,7 @@ function paste(atX, atY) {
   if (!clipboard || !clipboard.length) return;
   pushUndo();
   const copies = clone(clipboard).map(o => { o.id = uid(); return o; });
+  remapJoints(copies, clipboard.map((o, i) => [o.id, copies[i].id]));
   const b = boundsOf(copies), dx = atX - (b.x0 + b.x1) / 2, dy = atY - (b.y0 + b.y1) / 2;
   copies.forEach(o => translateObj(o, dx, dy));
   page().objects.push(...copies);
@@ -622,6 +635,7 @@ canvas.addEventListener('pointerdown', e => {
   capture(e);
   const [wx, wy] = [mouse.wx, mouse.wy];
   const additive = e.ctrlKey || e.shiftKey || e.metaKey;
+  if (physPointerDown(e, sx, sy, wx, wy)) { if (drag) drag.pid = e.pointerId; requestRender(); return; }
 
   switch (tool) {
     case 'hand':
@@ -717,6 +731,8 @@ canvas.addEventListener('pointermove', e => {
   if (modal) { updateModal(); return; }
   if (!drag) {
     touchMode = tvMode || e.pointerType === 'touch';
+    if (physActive()) { canvas.style.cursor = phys.world.bodyAt(mouse.wx, mouse.wy) ? 'grab' : 'default'; return; }
+    if (phys.arm) { canvas.style.cursor = 'crosshair'; if (phys.first) requestRender(); return; }
     if (tool === 'select') {
       const hit = topHit(mouse.wx, mouse.wy), id = hit ? hit.id : null;
       const hd = handleAt(sx, sy);
@@ -812,6 +828,8 @@ canvas.addEventListener('pointermove', e => {
     case 'bondtap':
       if (Math.hypot(sx - drag.sx, sy - drag.sy) > slop()) { cancelLongPress(); drag.cycle = false; }
       break;
+    case 'pgrab':
+      physPointerMove(sx, sy); break;
   }
 });
 
@@ -836,6 +854,8 @@ function endPointer(e) {
     } else lastTap = { t: now, x: mouse.sx, y: mouse.sy };
   }
   switch (d.mode) {
+    case 'pgrab':
+      physPointerUp(d); break;
     case 'draw':
       if (e.type === 'pointerup') { pushUndo(); page().objects.push(drawing); touch(); }
       drawing = null; break;
@@ -925,7 +945,7 @@ stage.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(
 canvas.addEventListener('contextmenu', e => {
   e.preventDefault();
   if (suppressMenu) { suppressMenu = false; return; }
-  if (drag || modal) return;
+  if (drag || modal || physActive()) return;
   const [sx, sy] = evPos(e); setMouse(sx, sy);
   openCanvasMenu(e.clientX, e.clientY);
 });
@@ -2074,6 +2094,7 @@ function openCanvasMenu(cx, cy) {
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
     { label: 'Chemistry calculator…', fn: () => openCalc() },
+    { label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) },
     { label: 'Zoom to fit', fn: fitView });
   showMenu(cx, cy, items);
 }
@@ -2278,7 +2299,7 @@ $('#bgBtn').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- pages
 let thumbTimer = 0;
-function touch() { requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
+function touch() { pruneJoints(); requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
 function updateCurrentThumb() { const cv = $('#pages').children[current]?.querySelector('canvas'); if (cv) drawThumb(page(), cv); }
 function drawThumb(p, cv) {
   const c = cv.getContext('2d'), w = cv.width, h = cv.height;
@@ -2333,11 +2354,13 @@ function pageMenu(x, y, i) {
 }
 function gotoPage(i) {
   if (i < 0 || i >= pages.length || i === current) return;
+  physStop(); physDisarm();
   finishInteractions();
   current = i; selection.clear();
   structureChanged();
 }
 function addPage(at = current + 1) {
+  physStop(); physDisarm();
   finishInteractions();
   pushUndo();
   const p = newPage(page().bg, page().pattern);
@@ -2347,6 +2370,7 @@ function addPage(at = current + 1) {
 }
 function deletePage(i) {
   if (pages.length === 1) return;
+  physStop(); physDisarm();
   finishInteractions();
   pushUndo();
   pages.splice(i, 1);
@@ -2372,6 +2396,7 @@ function updateTitle() {
 }
 const FILE_TYPES = [{ description: 'Board file', accept: { 'application/json': ['.board'] } }];
 async function save(as) {
+  if (physActive()) physStop();
   finishInteractions();
   const data = boardJSON();
   const suggested = fileName === 'Untitled' ? 'My board.board' : fileName;
@@ -2396,6 +2421,7 @@ function normalizePage(p) {
     bg: /^#[0-9a-f]{6}$/i.test(p.bg || '') ? p.bg : '#ffffff',
     pattern: ['none', 'dots', 'grid', 'lines'].includes(p.pattern) ? p.pattern : 'none',
     objects: Array.isArray(p.objects) ? p.objects.filter(o => o && typeof o.type === 'string' && (o.type !== 'mol' || (Array.isArray(o.atoms) && Array.isArray(o.bonds)))).map(o => ({ ...o, id: o.id || uid() })) : [],
+    phys: p.phys && typeof p.phys === 'object' && !Array.isArray(p.phys) ? p.phys : undefined,
     view: p.view && isFinite(p.view.z) ? { px: +p.view.px || 0, py: +p.view.py || 0, z: clamp(+p.view.z, 0.05, 30) } : { px: 0, py: 0, z: 1 },
   };
 }
@@ -2403,6 +2429,7 @@ function loadText(text, name, handle) {
   try {
     const d = JSON.parse(text);
     if (!d || !Array.isArray(d.pages) || !d.pages.length) throw new Error('this is not a .board file');
+    physStop(); physDisarm(); phys.watch = null;
     finishInteractions();
     pages = d.pages.map(normalizePage);
     current = clamp(d.current | 0, 0, pages.length - 1);
@@ -2426,6 +2453,7 @@ $('#fileInput').addEventListener('change', async e => {
 });
 function newBoard() {
   if (dirty && !confirm('You have unsaved changes. Start a new board anyway?')) return;
+  physStop(); physDisarm(); phys.watch = null;
   finishInteractions();
   pages = [newPage()]; pages[0].view = { px: W / 2, py: H / 2, z: 1 };
   current = 0; undoStack = []; redoStack = []; selection.clear();
@@ -2443,6 +2471,1002 @@ addEventListener('drop', async e => {
 });
 addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
+// ---------------------------------------------------------------- physics sandbox
+// Build with the normal tools, press ▶ Play and things fall, roll, bounce and swing. ■ Stop puts everything back.
+// Boxes, ellipses, stamps and closed pen shapes move; lines and open pen lines are fixed ground; an arrow that
+// starts inside a shape gives it a starting speed. Connectors (rod, rope, spring, hinge, weld, motor) are 'joint' objects.
+const Phys = window.BoardPhys, PXM = Phys.PX;
+const GRAVITY = { earth: ['Earth', 9.8], moon: ['Moon', 1.62], mars: ['Mars', 3.71], jupiter: ['Jupiter', 24.8], zero: ['No gravity', 0] };
+const AIR = { off: 0, low: 0.6, high: 3 };
+const JOINT_NAMES = { rod: 'Rod', rope: 'Rope', spring: 'Spring', pin: 'Hinge', weld: 'Weld', motor: 'Motor' };
+const ONE_POINT = new Set(['pin', 'weld', 'motor']);
+const MAT_COLORS = { plastic: '#1971c2', wood: '#a0522d', metal: '#495057', rubber: '#e03131', ice: '#3bc9db', bouncy: '#d6336c', balloon: '#f06595' };
+const PH_STEP = 1 / 120;
+const VCOL = '#2f9e44', WCOL = '#e03131', NCOL = '#1971c2', FCOL = '#f08c00', TCOL = '#7048e8';
+const phys = {
+  on: false,            // physics mode: bar showing, floor and fixed things marked
+  state: 'stop',        // 'stop' | 'play' | 'pause'
+  world: null, map: [], snap: null, settings: null,
+  arm: null, first: null, // connector being placed, and its first end
+  watch: null,          // id of the object whose numbers are shown
+  show: { vel: true, force: false, trail: false, values: true },
+  speed: 1, acc: 0, last: 0, raf: 0, recT: 0, trailT: 0,
+  trails: new Map(), hidden: new Set(), newIds: new Set(),
+};
+const physSet = () => {
+  const p = page();
+  if (!p.phys || typeof p.phys !== 'object') p.phys = {};
+  const s = p.phys;
+  if (typeof s.floorOn !== 'boolean') s.floorOn = true;
+  if (!GRAVITY[s.g]) s.g = 'earth';
+  if (!(s.air in AIR)) s.air = 'off';
+  s.walls = !!s.walls;
+  return s;
+};
+const physActive = () => phys.state !== 'stop';
+const objById = id => id ? page().objects.find(o => o.id === id) : null;
+const isRound = o => o.type === 'ellipse' && (() => { const b = boxOf(o); return Math.abs(b.w - b.h) <= 0.06 * Math.max(b.w, b.h); })();
+function strokeClosed(o) {
+  const P = o.pts, n = P.length / 2;
+  if (n < 6) return false;
+  const b = boundsOf([o]), diag = Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
+  return diag >= 40 && Math.hypot(P[0] - P[2 * n - 2], P[1] - P[2 * n - 1]) <= Math.max(14, diag * 0.22);
+}
+/** how a thing takes part: 'move' | 'fixed' | 'off' */
+function physMode(o) {
+  if (o.type === 'joint') return 'off';
+  if (o.ph && o.ph.mode) return o.ph.mode;
+  if (BOXY.has(o.type)) return 'move';
+  if (o.type === 'stroke') return strokeClosed(o) ? 'move' : 'fixed';
+  if (o.type === 'line') return 'fixed';
+  return 'off';   // text, arrows (they set speeds), molecules, graphs
+}
+const canPhys = o => BOXY.has(o.type) || o.type === 'stroke' || o.type === 'line' || o.type === 'arrow';
+const matOf = o => (o.ph && Phys.MATERIALS[o.ph.mat]) ? o.ph.mat : 'plastic';
+
+// ---- connector geometry: an end is stored in its object's own frame, so it follows moves, turns and resizes
+function farIdx(o) { let k = 0, best = -1; for (let i = 1; i < o.pts.length / 2; i++) { const d = (o.pts[2 * i] - o.pts[0]) ** 2 + (o.pts[2 * i + 1] - o.pts[1]) ** 2; if (d > best) { best = d; k = i; } } return k; }
+function frameOf(o, k) {
+  if (BOXY.has(o.type)) {
+    const b = boxOf(o), c = Math.cos(o.rot || 0), s = Math.sin(o.rot || 0), w = Math.max(b.w, 1), h = Math.max(b.h, 1);
+    return { x: b.x + b.w / 2, y: b.y + b.h / 2, ux: c * w, uy: s * w, vx: -s * h, vy: c * h };
+  }
+  let x0, y0, x1, y1;
+  if (o.type === 'stroke') { const i = Math.min(k || 0, o.pts.length / 2 - 1); x0 = o.pts[0]; y0 = o.pts[1]; x1 = o.pts[2 * i]; y1 = o.pts[2 * i + 1]; }
+  else { x0 = o.x1; y0 = o.y1; x1 = o.x2; y1 = o.y2; }
+  let ux = x1 - x0, uy = y1 - y0;
+  if (Math.hypot(ux, uy) < 1e-6) { ux = 1; uy = 0; }
+  return { x: x0, y: y0, ux, uy, vx: -uy, vy: ux };
+}
+const fromFrame = (f, p) => [f.x + p[0] * f.ux + p[1] * f.vx, f.y + p[0] * f.uy + p[1] * f.vy];
+function toFrame(f, x, y) { const dx = x - f.x, dy = y - f.y, det = f.ux * f.vy - f.uy * f.vx || 1e-9; return [(dx * f.vy - dy * f.vx) / det, (f.ux * dy - f.uy * dx) / det]; }
+function jointEnd(j, w) {
+  const id = j[w], p = w === 'a' ? j.pa : j.pb;
+  if (!id) return p;
+  const o = objById(id);
+  return o ? fromFrame(frameOf(o, w === 'a' ? j.ka : j.kb), p) : null;
+}
+function jointEnds(j) { const A = jointEnd(j, 'a'), B = jointEnd(j, 'b'); return A && B ? [A, B] : null; }
+/** a connector object between objects oa and ob (null = fixed to the board) at world points wa, wb */
+function makeJoint(kind, oa, ob, wa, wb, extra) {
+  const j = { id: uid(), type: 'joint', kind, a: oa ? oa.id : null, b: ob ? ob.id : null, color: '#343a40', size: 3 };
+  const end = (o, p, w) => {
+    if (!o) return [p[0], p[1]];
+    const k = o.type === 'stroke' ? farIdx(o) : 0;
+    if (w === 'a') j.ka = k; else j.kb = k;
+    return toFrame(frameOf(o, k), p[0], p[1]);
+  };
+  j.pa = end(oa, wa, 'a'); j.pb = end(ob, wb || wa, 'b');
+  j.len = Math.hypot((wb || wa)[0] - wa[0], (wb || wa)[1] - wa[1]);
+  if (kind === 'spring') { j.hz = 1.5; j.zeta = 0.05; }
+  if (kind === 'motor') j.speed = 4;
+  return Object.assign(j, extra || {});
+}
+function jointBox(j) {
+  const e = jointEnds(j);
+  if (!e) return { x: 0, y: 0, w: 0, h: 0 };
+  const r = ONE_POINT.has(j.kind) ? 12 : 4;
+  const x0 = Math.min(e[0][0], e[1][0]) - r, y0 = Math.min(e[0][1], e[1][1]) - r;
+  return { x: x0, y: y0, w: Math.abs(e[0][0] - e[1][0]) + 2 * r, h: Math.abs(e[0][1] - e[1][1]) + 2 * r };
+}
+function hitJoint(j, x, y, tol) {
+  const e = jointEnds(j);
+  if (!e) return false;
+  if (ONE_POINT.has(j.kind)) return Math.hypot(x - e[0][0], y - e[0][1]) <= tol + 12;
+  return distSeg(x, y, e[0][0], e[0][1], e[1][0], e[1][1]) <= tol + 6;
+}
+function moveJointEnds(j, f) {   // only ends fixed to the board move with the connector itself
+  if (!j.a) j.pa = f(j.pa[0], j.pa[1]);
+  if (!j.b) j.pb = f(j.pb[0], j.pb[1]);
+}
+function pruneJoints() {
+  const ids = new Set(page().objects.map(o => o.id)), before = page().objects.length;
+  page().objects = page().objects.filter(o => o.type !== 'joint' || ((!o.a || ids.has(o.a)) && (!o.b || ids.has(o.b))));
+  if (page().objects.length !== before) { selection = new Set([...selection].filter(id => ids.has(id))); }
+}
+
+// ---- drawing (board style: marker lines, hatched supports)
+function hatchMount(c, x, y, s, up) {   // a little fixed support: a bar with hatching on the far side
+  const w = 16 + s * 2, d = up ? -1 : 1;
+  c.beginPath(); c.moveTo(x - w / 2, y); c.lineTo(x + w / 2, y); c.stroke();
+  c.save(); c.lineWidth = Math.max(1, s * 0.5); c.beginPath();
+  for (let i = 0; i <= 4; i++) { const hx = x - w / 2 + i * w / 4; c.moveTo(hx, y); c.lineTo(hx - 5, y + d * 7); }
+  c.stroke(); c.restore();
+}
+function drawJoint(c, j) {
+  const e = jointEnds(j);
+  if (!e) return;
+  const [[ax, ay], [bx, by]] = e, s = j.size || 3, dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-9;
+  c.lineWidth = s;
+  const dot = (x, y) => { c.beginPath(); c.arc(x, y, s * 1.3, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.stroke(); };
+  if (!ONE_POINT.has(j.kind)) {   // supports where an end is fixed to the board
+    if (!j.a) hatchMount(c, ax, ay, s, ay <= by);
+    if (!j.b) hatchMount(c, bx, by, s, by < ay);
+  }
+  switch (j.kind) {
+    case 'rod':
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); dot(ax, ay); dot(bx, by); break;
+    case 'rope': {
+      const slack = Math.max(0, (j.len || L) - L), sag = Math.min(Math.sqrt(3 * L * slack / 8), j.len || L) * 2;
+      c.save(); c.lineWidth = Math.max(1, s * 0.7);
+      c.beginPath(); c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, (ay + by) / 2 + sag, bx, by); c.stroke(); c.restore();
+      c.beginPath(); c.arc(ax, ay, s, 0, Math.PI * 2); c.arc(bx, by, s, 0, Math.PI * 2); c.fillStyle = j.color; c.fill();
+      break;
+    }
+    case 'spring': {
+      const n = 12, amp = Math.max(5, s * 2.2), ux = dx / L, uy = dy / L, px = -uy, py = ux, lead = Math.min(10, L * 0.15);
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax + ux * lead, ay + uy * lead);
+      for (let i = 1; i <= n; i++) {
+        const t = lead + (L - 2 * lead) * (i - 0.5) / n, side = i % 2 ? 1 : -1;
+        c.lineTo(ax + ux * t + px * amp * side, ay + uy * t + py * amp * side);
+      }
+      c.lineTo(bx - ux * lead, by - uy * lead); c.lineTo(bx, by); c.stroke();
+      dot(ax, ay); dot(bx, by);
+      break;
+    }
+    case 'pin': {
+      if (!j.a) hatchMount(c, ax, ay + 10 + s, s, false);
+      if (!j.a) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax - 7, ay + 10 + s); c.moveTo(ax, ay); c.lineTo(ax + 7, ay + 10 + s); c.stroke(); }
+      c.beginPath(); c.arc(ax, ay, 4 + s, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.stroke();
+      c.beginPath(); c.arc(ax, ay, s * 0.6, 0, Math.PI * 2); c.fillStyle = j.color; c.fill();
+      break;
+    }
+    case 'weld': {
+      const r = 5 + s;
+      c.beginPath(); c.moveTo(ax - r, ay - r); c.lineTo(ax + r, ay + r); c.moveTo(ax + r, ay - r); c.lineTo(ax - r, ay + r); c.stroke();
+      if (!j.a) hatchMount(c, ax, ay + r + 4, s, false);
+      break;
+    }
+    case 'motor': {
+      const r = 9 + s, dir = (j.speed || 0) >= 0 ? 1 : -1;
+      c.beginPath(); c.arc(ax, ay, r * 0.45, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.stroke();
+      c.beginPath(); c.arc(ax, ay, r, -Math.PI * 0.9, Math.PI * 0.4); c.stroke();
+      const t = dir > 0 ? Math.PI * 0.4 : -Math.PI * 0.9, hx = ax + r * Math.cos(t), hy = ay + r * Math.sin(t), ta = t + dir * Math.PI / 2;
+      c.beginPath(); c.moveTo(hx - 6 * Math.cos(ta - 0.5), hy - 6 * Math.sin(ta - 0.5)); c.lineTo(hx, hy); c.lineTo(hx - 6 * Math.cos(ta + 0.5), hy - 6 * Math.sin(ta + 0.5)); c.stroke();
+      if (!j.a) hatchMount(c, ax, ay + r + 4, s, false);
+      break;
+    }
+  }
+}
+
+// ---- turning board objects into bodies
+function physOpts(o, fixed) {
+  const mat = matOf(o), M = Phys.MATERIALS[mat], ph = o.ph || {};
+  const opt = { mat, static: fixed, user: o };
+  if (o.ph && o.ph.mat) { opt.f = M.f; opt.e = M.e; }   // a chosen material counts on fixed things too
+  if (ph.e !== undefined) opt.e = ph.e;
+  if (ph.f !== undefined) opt.f = ph.f;
+  return opt;
+}
+/** add the bodies for one object; returns the entry {o, b, ...} or null */
+function addBody(w, o) {
+  const mode = physMode(o);
+  if (mode === 'off' || !canPhys(o)) return null;
+  const fixed = mode === 'fixed', opt = physOpts(o, fixed), e = { o, dyn: !fixed };
+  if (BOXY.has(o.type)) {
+    const bx = boxOf(o), cx = bx.x + bx.w / 2, cy = bx.y + bx.h / 2, hw = bx.w / 2, hh = bx.h / 2;
+    const r = o.type === 'stamp' ? 0 : o.size / 2;
+    if (isRound(o)) e.b = w.circle(cx, cy, (hw + hh) / 2 + r, { ...opt, a: o.rot || 0 });
+    else if (o.type === 'ellipse') {
+      const pts = [], a = o.rot || 0;
+      for (let i = 0; i < 24; i++) { const t = i / 24 * Math.PI * 2; pts.push(rotPt(cx + hw * Math.cos(t), cy + hh * Math.sin(t), cx, cy, a)); }
+      e.b = w.poly(pts, { ...opt, r });
+    } else e.b = w.box(cx, cy, Math.max(bx.w, 1), Math.max(bx.h, 1), o.rot || 0, { ...opt, r });
+    Object.assign(e, { hw, hh, rot0: o.rot || 0, a0: e.b.a });
+    return e;
+  }
+  const P = o.type === 'stroke' ? o.pts : [o.x1, o.y1, o.x2, o.y2], pts = [];
+  for (let i = 0; i < P.length; i += 2) pts.push([P[i], P[i + 1]]);
+  const r = Math.max(o.size / 2, 1.5);
+  const closed = o.type === 'stroke' && strokeClosed(o);
+  if (fixed && !closed) {   // ground: a chain of thick line pieces
+    const s = Phys.simplify(pts, 2);
+    if (s.length === 1) s.push([s[0][0] + 0.1, s[0][1]]);
+    for (let i = 0; i + 1 < s.length; i++) { const seg = w.segment(s[i][0], s[i][1], s[i + 1][0], s[i + 1][1], r, opt); if (!e.b) e.b = seg; }
+    return e;
+  }
+  let hl = Phys.hull(Phys.simplify(pts, 1.5));
+  if (hl.length >= 3 && Math.abs(Phys.polyMass(hl).A) < 40) hl = [];
+  if (hl.length >= 3) e.b = w.poly(hl, { ...opt, r });
+  else {   // a straight stick
+    let a = pts[0], b = pts[pts.length - 1];
+    if (o.type === 'stroke') { let best = -1; for (const p of pts) for (const q of pts) { const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (d > best) { best = d; a = p; b = q; } } }
+    const L = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1);
+    e.b = w.box((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, L, 0.5, Math.atan2(b[1] - a[1], b[0] - a[0]), { ...opt, r, d: (Phys.MATERIALS[opt.mat].d) * (2 * r + 0.5) / 0.5 });
+  }
+  if (e.dyn) e.local = pts.map(p => e.b.toLocal(p[0], p[1]));
+  return e;
+}
+function massOf(o) {
+  const w = new Phys.World(), e = addBody(w, { ...o, ph: { ...(o.ph || {}), mode: 'move' } });
+  return e && e.b ? e.b.m : 0;
+}
+function physFloorY() { const S = physSet(); if (S.floor === undefined || S.floor === null) S.floor = toWorld(0, H - 100)[1]; return S.floor; }
+function buildWorld() {
+  const S = physSet(), w = new Phys.World(), map = [], byId = new Map();
+  w.g = GRAVITY[S.g][1] * PXM; w.drag = AIR[S.air];
+  const objs = page().objects;
+  for (const o of objs) { const e = addBody(w, o); if (e && e.b) { map.push(e); byId.set(o.id, e); } }
+  if (S.floorOn) { const y = physFloorY(); w.segment(-1e5, y + 5, 1e5, y + 5, 5, { user: null }); }
+  if (S.walls) {
+    const [xl] = toWorld(8, 0), [xr] = toWorld(W - 8, 0), y = S.floorOn ? physFloorY() : toWorld(0, H)[1];
+    w.segment(xl - 5, y - 1e4, xl - 5, y, 5); w.segment(xr + 5, y - 1e4, xr + 5, y, 5);
+    phys.wallX = [xl, xr];
+  }
+  // an arrow that starts inside a moving thing sets its starting speed: 10 px of arrow = 1 m/s
+  for (const o of objs) {
+    if (o.type !== 'arrow' || physMode(o) !== 'off') continue;
+    const b = w.bodyAt(o.x1, o.y1);
+    if (!b) continue;
+    b.vx += (o.x2 - o.x1) * PXM / 10; b.vy += (o.y2 - o.y1) * PXM / 10;
+    phys.hidden.add(o.id);
+  }
+  for (const j of objs) {
+    if (j.type !== 'joint') continue;
+    const ends = jointEnds(j);
+    if (!ends) continue;
+    const A = j.a ? (byId.get(j.a) || {}).b || null : null, B = j.b ? (byId.get(j.b) || {}).b || null : null;
+    if ((A || w.ground) === (B || w.ground)) continue;
+    const d = Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]), o = { user: j };
+    if (j.kind === 'rope') o.L = Math.max(j.len || d, d);
+    if (j.kind === 'spring') { o.L = j.len !== undefined ? j.len : d; o.hz = j.hz || 1.5; o.zeta = j.zeta !== undefined ? j.zeta : 0.05; }
+    if (j.kind === 'motor') { o.speed = j.speed !== undefined ? j.speed : 4; o.maxT = 5e8; }
+    const jt = w.joint(j.kind, A, B, ends[0], ONE_POINT.has(j.kind) ? ends[0] : ends[1], o);
+    jt.obj = j;
+  }
+  for (const e of map) { e.y0 = e.b.y; }
+  phys.world = w; phys.map = map; phys.byId = byId;
+}
+function physSync() {
+  for (const e of phys.map) {
+    if (!e.dyn) continue;
+    const b = e.b, o = e.o;
+    if (e.local) {
+      const P = o.type === 'stroke' ? o.pts : null;
+      e.local.forEach((p, i) => {
+        const [x, y] = b.toWorld(p[0], p[1]);
+        if (P) { P[2 * i] = x; P[2 * i + 1] = y; } else if (i === 0) { o.x1 = x; o.y1 = y; } else { o.x2 = x; o.y2 = y; }
+      });
+    } else { setBox(o, b.x, b.y, e.hw, e.hh); o.rot = e.rot0 + b.a - e.a0; }
+  }
+}
+
+// ---- numbers
+const gNow = () => phys.world ? phys.world.g / PXM : GRAVITY[physSet().g][1];
+function heightOf(e) { const S = physSet(); return ((S.floorOn ? physFloorY() : e.y0) - e.b.y) / PXM; }
+function energyOf(e) {
+  const b = e.b, v2 = (b.vx * b.vx + b.vy * b.vy) / (PXM * PXM);
+  const ke = 0.5 * b.m * v2 + 0.5 * b.I * b.w * b.w / (PXM * PXM);
+  const pe = b.m * gNow() * b.gs * heightOf(e);
+  return { ke, pe, v: Math.sqrt(v2), p: b.m * Math.sqrt(v2) };
+}
+function totalEnergy() {
+  let E = 0;
+  for (const e of phys.map) if (e.dyn && !e.b.off) { const q = energyOf(e); E += q.ke + q.pe; }
+  for (const j of phys.world.joints) E += j.pe || 0;
+  return E;
+}
+const fmtN = v => { const a = Math.abs(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2); };
+const watchEntry = () => phys.watch && phys.byId ? phys.byId.get(phys.watch) : null;
+
+// ---- the loop
+function physStep(h) {
+  const w = phys.world;
+  w.step(h);
+  phys.trailT += h; phys.recT += h;
+  if (phys.show.trail && phys.trailT >= 0.04) {
+    phys.trailT = 0;
+    for (const e of phys.map) {
+      if (!e.dyn || e.b.off) continue;
+      let t = phys.trails.get(e.o.id);
+      if (!t) phys.trails.set(e.o.id, t = []);
+      const last = t[t.length - 1];
+      if (!last || Math.hypot(last[0] - e.b.x, last[1] - e.b.y) > 1.5) t.push([e.b.x, e.b.y]);
+      if (t.length > 1500) t.shift();
+    }
+  }
+  if (phys.recT >= 0.05) { phys.recT = 0; recordGraphs(); }
+}
+function physFrame(t) {
+  phys.raf = 0;
+  if (phys.state !== 'play') return;
+  const dt = Math.min(0.05, Math.max(0, (t - phys.last) / 1000)); phys.last = t;
+  phys.acc += dt * phys.speed;
+  let n = 0;
+  while (phys.acc >= PH_STEP && n < 16) { physStep(PH_STEP); phys.acc -= PH_STEP; n++; }
+  if (n === 16) phys.acc = 0;
+  physSync(); physInfo(); requestRender();
+  phys.raf = requestAnimationFrame(physFrame);
+}
+function physStart() {   // stopped -> a fresh world (paused)
+  finishInteractions(); hideMenus(); physDisarm();
+  phys.snap = snapshot();
+  phys.settings = clone(physSet());
+  if (selection.size === 1) { const o = selectedObjs()[0]; if (physMode(o) === 'move') phys.watch = o.id; }
+  setSelection([]);
+  phys.trails.clear(); phys.hidden.clear(); phys.newIds.clear(); phys.recT = phys.trailT = 0;
+  for (const g of page().objects) if (g.type === 'graph' && g.series) { for (const s of g.series) s.pts = []; g.t0 = 0; }
+  buildWorld();
+  if (!phys.map.some(e => e.dyn)) toast('Nothing can move yet: draw a box, a ball or a closed shape (or pick a ready-made set-up)', 3500);
+  phys.state = 'pause';
+  recordGraphs();
+}
+function physPlay() {
+  if (phys.state === 'play') return;
+  if (phys.state === 'stop') physStart();
+  phys.state = 'play'; phys.last = performance.now(); phys.acc = 0;
+  if (!phys.raf) phys.raf = requestAnimationFrame(physFrame);
+  physUI();
+}
+function physPause() { if (phys.state !== 'play') return; phys.state = 'pause'; physUI(); }
+function physStepBtn() {
+  if (phys.state === 'stop') physStart();
+  phys.state = 'pause';
+  for (let i = 0; i < 4; i++) physStep(PH_STEP);
+  physSync(); physUI(); requestRender();
+}
+/** end the run: put everything back (keep = leave things where they are, as one undo step) */
+function physStop(keep) {
+  if (phys.state === 'stop') return;
+  if (phys.raf) cancelAnimationFrame(phys.raf);
+  phys.raf = 0;
+  if (phys.world) phys.world.grab = null;
+  if (drag && drag.mode === 'pgrab') drag = null;
+  const settings = clone(physSet());
+  const made = page().objects.filter(o => phys.newIds.has(o.id)).map(clone);
+  const recorded = page().objects.filter(o => o.type === 'graph' && o.series && !phys.newIds.has(o.id)).map(o => [o.id, clone(o.series)]);
+  if (keep) {
+    undoStack.push(phys.snap); if (undoStack.length > 300) undoStack.shift();
+    redoStack.length = 0; lastCoalesce.key = ''; markDirty();
+  } else {
+    restore(phys.snap);
+    for (const [id, s] of recorded) { const g = objById(id); if (g) g.series = s; }
+    if (made.length) { pushUndo(); page().objects.push(...made); }
+  }
+  page().phys = settings;
+  phys.state = 'stop'; phys.world = null; phys.map = []; phys.byId = null; phys.snap = null;
+  phys.hidden.clear(); phys.newIds.clear(); phys.trails.clear(); phys.wallX = null;
+  physUI(); touch();
+}
+function physToggle() { phys.state === 'play' ? physPause() : physPlay(); }
+
+/** the part of the screen not covered by the side panel and the physics panel */
+function physRoom() {
+  const sr = stage.getBoundingClientRect();
+  let x0 = 0, x1 = W;
+  const sp = $('#sidepanel');
+  if (!tvMode && sp) { const r = sp.getBoundingClientRect(); if (r.width && r.right > sr.left) x0 = r.right - sr.left + 10; }
+  if (!physPop.hidden) { const r = physPop.getBoundingClientRect(); if (r.width) x1 = Math.max(x0 + 300, r.left - sr.left - 10); }
+  return { x0, x1 };
+}
+// ---- graphs: { type:'graph', series:[{name, color, pts:[[t, y]]}], watch, what }
+function addPhysGraph(what) {
+  let id = phys.watch;
+  if (!id && selection.size === 1) id = selectedObjs()[0].id;
+  const o = objById(id);
+  if (!o || physMode(o) !== 'move') { toast(physActive() ? 'Tap a moving thing first, then Graph' : 'Pick a thing that moves first (select it), then Graph', 3000); return; }
+  phys.watch = id;
+  const z = page().view.z, R = physRoom(), [x, y] = toWorld(Math.max(R.x0, R.x1 - 390), 92), w = 380 / z, h = 230 / z;
+  const name = o.type === 'ellipse' ? 'ball' : o.type === 'stroke' ? 'shape' : 'box';
+  const g = { id: uid(), type: 'graph', x1: x, y1: y, x2: x + w, y2: y + h, color: '#343a40', size: 1, watch: id, what,
+    title: (what === 'energy' ? 'Energy of the ' : 'Height and speed of the ') + name, xlab: 't (s)', t0: phys.world ? phys.world.time : 0,
+    series: what === 'energy'
+      ? [{ name: 'KE (J)', color: '#e03131', pts: [] }, { name: 'PE (J)', color: '#1971c2', pts: [] }, { name: 'total (J)', color: '#343a40', pts: [] }]
+      : [{ name: 'height (m)', color: '#1971c2', pts: [] }, { name: 'speed (m/s)', color: '#2f9e44', pts: [] }] };
+  if (physActive()) phys.newIds.add(g.id); else pushUndo();
+  page().objects.push(g);
+  if (phys.world) recordGraphs();
+  touch();
+  toast(physActive() ? 'Recording…' : 'Graph ready: press ▶ Play to record', 2500);
+}
+function recordGraphs() {
+  if (!phys.world) return;
+  const t = phys.world.time;
+  for (const g of page().objects) {
+    if (g.type !== 'graph' || !g.series) continue;
+    const e = phys.byId.get(g.watch);
+    if (!e || !e.dyn || e.b.off) continue;
+    const q = energyOf(e), tt = t - (g.t0 || 0);
+    const vals = g.what === 'energy' ? [q.ke, q.pe, q.ke + q.pe] : [heightOf(e), q.v];
+    g.series.forEach((s, i) => { s.pts.push([tt, vals[i]]); if (s.pts.length > 2400) s.pts.shift(); });
+  }
+}
+function niceStep(span, n) { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p; return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p; }
+function drawSeriesGraph(c, o) {
+  const b = boxOf(o);
+  if (b.w < 4 || b.h < 4) return;
+  const fs = Math.max(4, Math.min(b.w, b.h) * 0.055);
+  const L = b.x + fs * 3.6, R = b.x + b.w - fs * 0.8, T = b.y + fs * 3.4, B = b.y + b.h - fs * 2.8;
+  let xmax = 2, ymin = 0, ymax = 1;
+  for (const s of o.series) for (const [t, v] of s.pts) { xmax = Math.max(xmax, t); ymin = Math.min(ymin, v); ymax = Math.max(ymax, v); }
+  xmax = Math.ceil(xmax / niceStep(xmax, 5)) * niceStep(xmax, 5);
+  const ys = niceStep(ymax - ymin, 4); ymax = Math.ceil(ymax * 1.05 / ys) * ys; ymin = Math.floor(ymin / ys) * ys;
+  const X = t => L + (R - L) * t / xmax, Y = v => B - (B - T) * (v - ymin) / (ymax - ymin || 1);
+  c.fillStyle = 'rgba(255,255,255,0.85)'; c.fillRect(b.x, b.y, b.w, b.h);
+  c.font = `${fs}px ${FONT}`; c.fillStyle = o.color; c.strokeStyle = o.color;
+  c.save(); c.globalAlpha = 0.18; c.lineWidth = Math.max(0.5, fs * 0.08);
+  const xs = niceStep(xmax, 5);
+  for (let v = ymin; v <= ymax + 1e-9; v += ys) { c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); }
+  for (let t = 0; t <= xmax + 1e-9; t += xs) { c.beginPath(); c.moveTo(X(t), T); c.lineTo(X(t), B); c.stroke(); }
+  c.restore();
+  c.lineWidth = Math.max(0.8, fs * 0.12);
+  c.beginPath(); c.moveTo(L, T); c.lineTo(L, B); c.lineTo(R, B); c.stroke();
+  if (ymin < 0) { c.beginPath(); c.moveTo(L, Y(0)); c.lineTo(R, Y(0)); c.stroke(); }
+  const lab = v => Math.abs(v) < 1e-9 ? '0' : +v.toPrecision(3) + '';
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let v = ymin; v <= ymax + 1e-9; v += ys) c.fillText(lab(v), L - fs * 0.4, Y(v));
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let t = 0; t <= xmax + 1e-9; t += xs) c.fillText(lab(t), X(t), B + fs * 0.3);
+  c.fillText(o.xlab || '', (L + R) / 2, B + fs * 1.5);
+  c.fillText(o.title || '', (L + R) / 2, b.y + fs * 0.4);
+  // key
+  let kx = L;
+  c.textAlign = 'left';
+  for (const s of o.series) {
+    c.fillStyle = s.color; c.fillRect(kx, b.y + fs * 2, fs * 1.2, fs * 0.35);
+    c.fillStyle = o.color; c.textBaseline = 'middle'; c.fillText(s.name, kx + fs * 1.5, b.y + fs * 2.2);
+    kx += fs * 1.9 + c.measureText(s.name).width + fs;
+  }
+  c.save(); c.beginPath(); c.rect(L, T - 2, R - L, B - T + 4); c.clip();
+  for (const s of o.series) {
+    if (s.pts.length < 2) continue;
+    c.strokeStyle = s.color; c.lineWidth = Math.max(1, fs * 0.16);
+    c.beginPath(); s.pts.forEach(([t, v], i) => (i ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v)))); c.stroke();
+  }
+  c.restore();
+  c.strokeStyle = o.color; c.lineWidth = Math.max(0.5, fs * 0.06); c.strokeRect(b.x, b.y, b.w, b.h);
+}
+
+// ---- what physics adds to the picture: in board space (under the overlays) ...
+function drawPhysWorld(c) {
+  if (!phys.on && !physActive()) return;
+  const S = physSet(), z = page().view.z, dark = isDark(page().bg), ink = dark ? '#dee2e6' : '#495057';
+  // fixed things get hatching, like supports in a textbook drawing
+  for (const o of page().objects) {
+    if (physMode(o) !== 'fixed' || !(BOXY.has(o.type) || (o.type === 'stroke' && strokeClosed(o)))) continue;
+    c.save();
+    if (BOXY.has(o.type)) {
+      const b = boxOf(o); c.translate(b.x + b.w / 2, b.y + b.h / 2); if (o.rot) c.rotate(o.rot);
+      c.beginPath(); if (o.type === 'ellipse') c.ellipse(0, 0, b.w / 2, b.h / 2, 0, 0, Math.PI * 2); else c.rect(-b.w / 2, -b.h / 2, b.w, b.h);
+      c.clip();
+      c.strokeStyle = o.color; c.globalAlpha = 0.4; c.lineWidth = 1.2 / z;
+      const R = Math.hypot(b.w, b.h) / 2, st = 9 / Math.min(z, 1.5);
+      c.beginPath(); for (let k = -R * 2; k <= R * 2; k += st) { c.moveTo(k - R, R); c.lineTo(k + R, -R); } c.stroke();
+    } else {
+      const P = o.pts; c.beginPath(); c.moveTo(P[0], P[1]); for (let i = 2; i < P.length; i += 2) c.lineTo(P[i], P[i + 1]); c.closePath(); c.clip();
+      const bb = boundsOf([o]); c.strokeStyle = o.color; c.globalAlpha = 0.4; c.lineWidth = 1.2 / z;
+      const st = 9 / Math.min(z, 1.5), R = bb.x1 - bb.x0 + bb.y1 - bb.y0;
+      c.beginPath(); for (let k = 0; k <= R * 2; k += st) { c.moveTo(bb.x0 + k - R, bb.y1); c.lineTo(bb.x0 + k, bb.y1 - R); } c.stroke();
+    }
+    c.restore();
+  }
+  // floor and walls
+  const [vx0, vy0] = toWorld(0, 0), [vx1, vy1] = toWorld(W, H);
+  c.save(); c.strokeStyle = ink; c.lineCap = 'round';
+  if (S.floorOn) {
+    const y = physFloorY();
+    if (y > vy0 - 50 && y < vy1 + 50) {
+      c.lineWidth = 3 / Math.max(z, 0.5); c.beginPath(); c.moveTo(vx0, y); c.lineTo(vx1, y); c.stroke();
+      c.lineWidth = 1.3 / Math.max(z, 0.5); c.beginPath();
+      const st = 14 / z, d = 9 / z;
+      for (let x = Math.floor(vx0 / st) * st; x < vx1 + st; x += st) { c.moveTo(x, y); c.lineTo(x - d, y + d); }
+      c.stroke();
+    }
+  }
+  if (phys.wallX) {
+    const y = S.floorOn ? physFloorY() : vy1;
+    c.lineWidth = 3 / Math.max(z, 0.5);
+    for (const x of phys.wallX) { c.beginPath(); c.moveTo(x, Math.max(vy0, y - 1e4)); c.lineTo(x, y); c.stroke(); }
+  }
+  c.restore();
+  if (!physActive()) return;
+  // balls get a spoke, so you can see them roll
+  for (const e of phys.map) {
+    if (!e.dyn || e.b.shape.t !== 'c') continue;
+    const o = e.o, b = boxOf(o), r = b.w / 2;
+    c.save(); c.strokeStyle = o.color; c.globalAlpha = 0.55; c.lineWidth = Math.max(1, o.size * 0.6); c.lineCap = 'round';
+    c.beginPath(); c.moveTo(b.x + r, b.y + r); c.lineTo(b.x + r + Math.cos(o.rot || 0) * r * 0.85, b.y + r + Math.sin(o.rot || 0) * r * 0.85); c.stroke(); c.restore();
+  }
+  // trails: dotted marker line
+  if (phys.show.trail) {
+    for (const [id, t] of phys.trails) {
+      const o = objById(id); if (!o || t.length < 2) continue;
+      c.save(); c.fillStyle = o.color; c.globalAlpha = 0.55;
+      const r = 2 / Math.max(z, 0.4);
+      for (let i = 0; i < t.length; i += 2) { c.beginPath(); c.arc(t[i][0], t[i][1], r, 0, Math.PI * 2); c.fill(); }
+      c.restore();
+    }
+  }
+}
+// ... and in screen space, on top
+function arrowScreen(c, x, y, dx, dy, col, label, lw = 3) {
+  const L = Math.hypot(dx, dy);
+  if (L < 3) return;
+  const a = Math.atan2(dy, dx), hl = Math.min(12, L * 0.5);
+  c.save(); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy);
+  c.moveTo(x + dx - hl * Math.cos(a - 0.45), y + dy - hl * Math.sin(a - 0.45)); c.lineTo(x + dx, y + dy);
+  c.lineTo(x + dx - hl * Math.cos(a + 0.45), y + dy - hl * Math.sin(a + 0.45)); c.stroke();
+  if (label) haloText(c, label, x + dx + Math.cos(a) * 8, y + dy + Math.sin(a) * 8, col, Math.cos(a));
+  c.restore();
+}
+function haloText(c, t, x, y, col, side = 1) {
+  c.save(); c.font = `600 13px ${FONT}`; c.textBaseline = 'middle'; c.textAlign = side < -0.3 ? 'right' : side > 0.3 ? 'left' : 'center';
+  c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineJoin = 'round'; c.strokeText(t, x, y);
+  c.fillStyle = col; c.fillText(t, x, y); c.restore();
+}
+function drawPhysOverlay(c) {
+  const z = page().view.z;
+  // placing a connector: show the first end and a line to the pointer
+  if (phys.arm && phys.first) {
+    const [sx, sy] = toScreen(phys.first.x, phys.first.y);
+    c.save(); c.strokeStyle = '#1971c2'; c.lineWidth = 2; c.setLineDash([6, 5]);
+    c.beginPath(); c.moveTo(sx, sy); c.lineTo(mouse.sx, mouse.sy); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#1971c2'; c.beginPath(); c.arc(sx, sy, 5, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+  if (!physActive()) {
+    // before playing: say what speed each "speed arrow" gives
+    if (!phys.on) return;
+    for (const o of page().objects) {
+      if (o.type !== 'arrow' || physMode(o) !== 'off') continue;
+      const host = page().objects.find(q => q !== o && physMode(q) === 'move' && physInside(q, o.x1, o.y1));
+      if (!host) continue;
+      const v = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) / 10, [sx, sy] = toScreen(o.x2, o.y2);
+      haloText(c, 'v = ' + fmtN(v) + ' m/s', sx + 8, sy - 10, VCOL, 1);
+    }
+    return;
+  }
+  const w = phys.world, we = watchEntry(), nDyn = phys.map.filter(e => e.dyn && !e.b.off).length, few = nDyn <= 4, fewF = nDyn <= 2;
+  for (const e of phys.map) {
+    if (!e.dyn || e.b.off) continue;
+    const b = e.b, [sx, sy] = toScreen(b.x, b.y), focus = we ? e === we : few;
+    if (phys.show.vel) {
+      const vm = Math.hypot(b.vx, b.vy) / PXM;
+      if (vm > 0.05) arrowScreen(c, sx, sy, b.vx / PXM * 10 * z, b.vy / PXM * 10 * z, VCOL, focus ? 'v = ' + fmtN(vm) + ' m/s' : '', 2.5);
+    }
+    if (phys.show.force && (we ? e === we : fewF)) {
+      const ref = Math.max(b.m * 9.8, 1e-9), sc = F => clamp(F / ref * 60, 0, 220);
+      const draw = (x, y, fx, fy, col, name) => { const F = Math.hypot(fx, fy); if (F < ref * 0.02) return; const k = sc(F) / F; arrowScreen(c, x, y, fx * k, fy * k, col, name + ' = ' + fmtN(F) + ' N', 3); };
+      const Wt = b.m * gNow() * b.gs;
+      if (Math.abs(Wt) > 1e-9) draw(sx, sy, 0, Wt, WCOL, 'W');
+      for (const k of w.contactsOf(b, PH_STEP)) {
+        const [px, py] = toScreen(k.x, k.y);
+        draw(px, py, k.nx * k.N, k.ny * k.N, NCOL, 'N');
+        draw(px, py, k.fx, k.fy, FCOL, 'f');
+      }
+      for (const j of w.joints) {
+        if (j.A !== b && j.B !== b) continue;
+        const s = j.B === b ? 1 : -1, [ex, ey] = s > 0 ? j.ends()[1] : j.ends()[0], [px, py] = toScreen(ex, ey);
+        draw(px, py, s * j.fb[0], s * j.fb[1], TCOL, j.kind === 'spring' ? 'Fs' : j.kind === 'motor' || j.kind === 'pin' || j.kind === 'weld' ? 'F' : 'T');
+      }
+    }
+    if (phys.show.values && we === e) {
+      // a card at the top of the board, out of the way of the arrows
+      const q = energyOf(e), cols = [['m = ' + fmtN(b.m) + ' kg', 'v = ' + fmtN(q.v) + ' m/s', 'h = ' + fmtN(heightOf(e)) + ' m'], ['KE = ' + fmtN(q.ke) + ' J', 'PE = ' + fmtN(q.pe) + ' J', 'p = ' + fmtN(q.p) + ' kg·m/s']];
+      c.save(); c.font = `14px ${FONT}`;
+      const cw = cols.map(l => Math.max(...l.map(t => c.measureText(t).width))), bw = cw[0] + cw[1] + 40, bh = 3 * 19 + 12;
+      const x = (W - bw) / 2, y = 10;
+      c.fillStyle = 'rgba(255,255,255,0.92)'; c.strokeStyle = 'rgba(25,113,194,0.7)'; c.lineWidth = 1.5;
+      c.beginPath(); if (c.roundRect) c.roundRect(x, y, bw, bh, 8); else c.rect(x, y, bw, bh); c.fill(); c.stroke();
+      c.fillStyle = '#343a40'; c.textBaseline = 'top';
+      cols[0].forEach((t, i) => c.fillText(t, x + 12, y + 7 + i * 19));
+      cols[1].forEach((t, i) => c.fillText(t, x + 28 + cw[0], y + 7 + i * 19));
+      c.restore();
+    }
+  }
+  if (we && !we.b.off) {   // ring round the watched thing
+    const [sx, sy] = toScreen(we.b.x, we.b.y), r = Math.max(we.b.aabb[2] - we.b.aabb[0], we.b.aabb[3] - we.b.aabb[1]) / 2 * z + 6;
+    c.save(); c.strokeStyle = 'rgba(25,113,194,0.6)'; c.setLineDash([5, 4]); c.lineWidth = 1.5; c.beginPath(); c.arc(sx, sy, r, 0, Math.PI * 2); c.stroke(); c.restore();
+  }
+}
+
+// ---- pointer: placing connectors, and grabbing things while it runs
+/** is the point inside (or on) a thing, for connectors and speed arrows */
+function physInside(o, x, y) {
+  const tol = 6 / page().view.z;
+  if (BOXY.has(o.type)) {
+    const b = boxOf(o), cx = b.x + b.w / 2, cy = b.y + b.h / 2, [lx, ly] = rotPt(x, y, cx, cy, -(o.rot || 0)), r = (o.type === 'stamp' ? 0 : o.size / 2) + tol;
+    if (o.type === 'ellipse') return ((lx - cx) / (b.w / 2 + r)) ** 2 + ((ly - cy) / (b.h / 2 + r)) ** 2 <= 1;
+    return Math.abs(lx - cx) <= b.w / 2 + r && Math.abs(ly - cy) <= b.h / 2 + r;
+  }
+  if (o.type === 'stroke' && strokeClosed(o)) {
+    const P = o.pts; let inside = false;
+    for (let i = 0, k = P.length - 2; i < P.length; k = i, i += 2) {
+      if ((P[i + 1] > y) !== (P[k + 1] > y) && x < (P[k] - P[i]) * (y - P[i + 1]) / (P[k + 1] - P[i + 1]) + P[i]) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  if (o.type === 'stroke' || o.type === 'line' || o.type === 'arrow') return hitObj(o, x, y, tol);
+  return false;
+}
+function physHits(x, y) {
+  const out = [], objs = page().objects;
+  for (let i = objs.length - 1; i >= 0; i--) { const o = objs[i]; if (canPhys(o) && physMode(o) !== 'off' && physInside(o, x, y)) out.push(o); }
+  return out;
+}
+function snapPoint(o, x, y) {   // near the middle of a ball / box: snap to the exact middle
+  if (!o || !BOXY.has(o.type)) return [x, y];
+  const b = boxOf(o), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  return Math.hypot(x - cx, y - cy) <= Math.min(b.w, b.h) * 0.22 ? [cx, cy] : [x, y];
+}
+function physArm(kind) {
+  physStop(); finishInteractions();
+  if (phys.arm === kind) { physDisarm(); return; }
+  phys.arm = kind; phys.first = null;
+  if (tool !== 'select' && tool !== 'hand') setTool('select');
+  physUI();
+  toast(ONE_POINT.has(kind) ? `${JOINT_NAMES[kind]}: tap where two things meet (or on one thing to fix it to the board)` : `${JOINT_NAMES[kind]}: tap the first end, then the second (an end on empty board is fixed there)`, 4000);
+}
+function physDisarm() { if (!phys.arm) return; phys.arm = null; phys.first = null; physUI(); requestRender(); }
+function placeJointAt(wx, wy) {
+  const kind = phys.arm, hits = physHits(wx, wy);
+  if (ONE_POINT.has(kind)) {
+    if (!hits.length) { toast('Tap on a shape: the ' + JOINT_NAMES[kind].toLowerCase() + ' goes where you tap'); return; }
+    let b = hits[0], a = hits[1] || null;
+    if (kind === 'motor' && a) {   // the part whose middle is nearest turns (the wheel)
+      const d = o => { const f = frameOf(o, 0), [cx, cy] = BOXY.has(o.type) ? [f.x, f.y] : [(boundsOf([o]).x0 + boundsOf([o]).x1) / 2, (boundsOf([o]).y0 + boundsOf([o]).y1) / 2]; return Math.hypot(cx - wx, cy - wy); };
+      if (d(a) < d(b)) [a, b] = [b, a];
+    }
+    const p = snapPoint(b, wx, wy);
+    addJoint(makeJoint(kind, a, b, p, p));
+    return;
+  }
+  const o = hits[0] || null, p = snapPoint(o, wx, wy);
+  if (!phys.first) { phys.first = { o, x: p[0], y: p[1] }; requestRender(); return; }
+  const f = phys.first; phys.first = null;
+  if (!f.o && !o) { toast('At least one end has to be on a shape'); requestRender(); return; }
+  if (f.o && f.o === o) { toast('The two ends are on the same thing: tap another thing (or empty board) for the second end'); requestRender(); return; }
+  if (Math.hypot(p[0] - f.x, p[1] - f.y) < 4) { requestRender(); return; }
+  addJoint(makeJoint(kind, f.o, o, [f.x, f.y], p));
+}
+function addJoint(j) {
+  pushUndo(); page().objects.push(j); touch();
+  toast(JOINT_NAMES[j.kind] + ' added · keep tapping to add more · Esc when done', 2500);
+}
+/** pointerdown on the board; true = physics took it */
+function physPointerDown(e, sx, sy, wx, wy) {
+  if (physActive()) {
+    const b = phys.world.bodyAt(wx, wy);
+    if (b) {
+      if (phys.state === 'play') phys.world.grab = { body: b, lx: 0, ly: 0, tx: wx, ty: wy };
+      const [lx, ly] = b.toLocal(wx, wy);
+      if (phys.world.grab) { phys.world.grab.lx = lx; phys.world.grab.ly = ly; }
+      drag = { mode: 'pgrab', body: b, sx, sy, lx: wx, ly: wy, moved: false };
+      canvas.style.cursor = 'grabbing';
+    } else drag = { mode: 'pan', lx: sx, ly: sy };
+    return true;
+  }
+  if (phys.arm) { placeJointAt(wx, wy); return true; }
+  return false;
+}
+function physPointerMove(sx, sy) {
+  const d = drag;
+  if (!d.moved && Math.hypot(sx - d.sx, sy - d.sy) > slop()) d.moved = true;
+  const b = d.body;
+  if (phys.state === 'play') {
+    if (!phys.world.grab) { const [lx, ly] = b.toLocal(mouse.wx, mouse.wy); phys.world.grab = { body: b, lx, ly }; }
+    phys.world.grab.tx = mouse.wx; phys.world.grab.ty = mouse.wy;
+  } else if (d.moved) {   // paused: just move it
+    b.x += mouse.wx - d.lx; b.y += mouse.wy - d.ly; b.vx = b.vy = b.w = 0;
+    physSync(); requestRender();
+  }
+  d.lx = mouse.wx; d.ly = mouse.wy;
+}
+function physPointerUp(d) {
+  if (phys.world) phys.world.grab = null;
+  if (!d.moved) {
+    const o = d.body.user;
+    phys.watch = o && phys.watch !== o.id ? o.id : null;
+    physInfo(); requestRender();
+  }
+}
+
+// ---- the panel and the bar
+const physPop = $('#physPop'), physbar = $('#physbar');
+function physShow(on) {
+  if (!on) { physStop(); physDisarm(); }
+  phys.on = on;
+  physbar.hidden = !on;
+  if (on) { physFloorY(); physPop.hidden = false; } else physPop.hidden = true;
+  document.body.classList.toggle('physOn', on);
+  $('#physBtn').classList.toggle('on', on);
+  physUI(); updateHint(); requestRender();
+}
+function physInfo() {
+  const t = phys.world ? phys.world.time : 0;
+  let s = 't = ' + t.toFixed(2) + ' s';
+  if (phys.world) s += ' · energy ' + fmtN(totalEnergy()) + ' J';
+  $('#physInfo').textContent = s;
+}
+function physUI() {
+  const S = physSet(), st = phys.state;
+  $('#physPlay').textContent = st === 'play' ? '❚❚ Pause' : '▶ Play';
+  $('#physPlay').classList.toggle('on', st === 'play');
+  $('#physStop').disabled = st === 'stop';
+  $('#physKeep').disabled = st === 'stop';
+  $('#physSpeed').value = String(phys.speed);
+  $$('#physPop [data-joint]').forEach(b => b.classList.toggle('on', b.dataset.joint === phys.arm));
+  $$('#physG [data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === S.g));
+  $$('#physAir [data-air]').forEach(b => b.classList.toggle('on', b.dataset.air === S.air));
+  $('#physFloor').classList.toggle('on', S.floorOn);
+  $('#physWalls').classList.toggle('on', S.walls);
+  $$('#physShow [data-show]').forEach(b => b.classList.toggle('on', !!phys.show[b.dataset.show]));
+  physInfo(); physSelUI(); updateHint();
+}
+function physSelUI() {
+  const box = $('#physSel');
+  if (!box) return;
+  box.textContent = '';
+  if (physActive()) {
+    box.append(el('div', { cls: 'tiny', textContent: 'Playing — drag things to throw them, tap one to see its numbers. ■ Stop puts everything back; Keep leaves it where it is.' }));
+    return;
+  }
+  const sel = tool === 'select' ? selectedObjs() : [];
+  const things = sel.filter(canPhys), joints = sel.filter(o => o.type === 'joint');
+  if (!things.length && !joints.length) {
+    box.append(el('div', { cls: 'tiny', textContent: 'Select a shape to set what it is made of, or to fix it in place.' }));
+    return;
+  }
+  const set = (fn, key) => { pushUndo(key); fn(); touch(); physSelUI(); };
+  if (things.length) {
+    const modes = new Set(things.map(physMode)), mats = new Set(things.map(matOf));
+    const one = modes.size === 1 ? [...modes][0] : null, mat = mats.size === 1 ? [...mats][0] : null;
+    box.append(el('div', { cls: 'label', textContent: things.length === 1 ? 'This thing' : things.length + ' things' }));
+    const seg = el('div', { cls: 'seg' });
+    for (const [m, t, tip] of [['move', 'Moves', 'Falls, slides and bounces'], ['fixed', 'Fixed', 'Stays where it is (ground, walls, supports)'], ['off', 'Ignore', 'Just a drawing: things pass through it']]) {
+      seg.append(el('button', { cls: 'btn small' + (one === m ? ' on' : ''), textContent: t, title: tip, onclick: () => set(() => things.forEach(o => { o.ph = { ...(o.ph || {}), mode: m }; }), 'phmode') }));
+    }
+    box.append(seg);
+    const mg = el('div', { cls: 'matGrid' });
+    for (const [k, M] of Object.entries(Phys.MATERIALS)) {
+      mg.append(el('button', { cls: 'btn small' + (mat === k && things.some(o => o.ph && o.ph.mat) ? ' on' : ''), title: `friction ${M.f} · bounce ${M.e}${M.gs ? ' · floats up' : ''}`,
+        onclick: () => set(() => things.forEach(o => { o.ph = { ...(o.ph || {}), mat: k }; delete o.ph.e; delete o.ph.f; }), 'phmat') },
+        el('span', { cls: 'chip', style: 'background:' + MAT_COLORS[k] }), M.name));
+    }
+    box.append(el('div', { cls: 'label', textContent: 'Made of' }), mg);
+    const recol = el('button', { cls: 'btn small wide', textContent: 'Colour it like its material', onclick: () => set(() => things.forEach(o => { o.color = MAT_COLORS[matOf(o)]; })) });
+    box.append(recol);
+    if (things.length === 1 && physMode(things[0]) === 'move') {
+      const m = massOf(things[0]);
+      if (m) box.append(el('div', { cls: 'tiny', textContent: `Mass about ${fmtN(m)} kg (1 m = ${PXM} px of board) · weight ${fmtN(m * gNow())} N` }));
+    }
+  }
+  for (const j of joints.slice(0, 2)) {
+    box.append(el('div', { cls: 'label', textContent: JOINT_NAMES[j.kind] }));
+    const slider = (name, min, max, stp, get, put, show) => {
+      const out = el('b', { textContent: show(get()) });
+      const r = el('input', { type: 'range', min, max, step: stp, value: get() });
+      r.addEventListener('input', () => { pushUndo('phj' + j.id + name); put(+r.value); out.textContent = show(+r.value); touch(); });
+      box.append(el('div', { cls: 'label' }, el('span', { textContent: name }), out), r);
+    };
+    if (j.kind === 'spring') {
+      slider('Stiffness', 0.3, 6, 0.1, () => j.hz || 1.5, v => { j.hz = v; }, v => v < 1 ? 'soft' : v < 3 ? 'medium' : 'stiff');
+      slider('Damping', 0, 1, 0.05, () => j.zeta !== undefined ? j.zeta : 0.05, v => { j.zeta = v; }, v => v < 0.02 ? 'none' : v < 0.3 ? 'a little' : 'a lot');
+      box.append(el('button', { cls: 'btn small wide', textContent: 'Rest length = as it is now', onclick: () => set(() => { const e = jointEnds(j); if (e) j.len = Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]); }) }));
+    }
+    if (j.kind === 'motor') slider('Speed', -12, 12, 0.5, () => j.speed !== undefined ? j.speed : 4, v => { j.speed = v; }, v => (v > 0 ? '↻ ' : v < 0 ? '↺ ' : '') + Math.abs(v).toFixed(1) + ' rad/s');
+    if (j.kind === 'rope') box.append(el('button', { cls: 'btn small wide', textContent: 'Make it tight (length = as it is now)', onclick: () => set(() => { const e = jointEnds(j); if (e) j.len = Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]); }) }));
+  }
+}
+
+// ---- ready-made set-ups. Built around (0, 0) = middle of the floor, y up is negative.
+function presetKit() {
+  const objs = [], ink = '#343a40';
+  const mk = (o, ph) => { o.id = uid(); if (ph) o.ph = ph; objs.push(o); return o; };
+  const K = {
+    objs,
+    box: (x, y, w, h, mat, rot = 0, ph = {}) => mk({ type: 'rect', x1: x - w / 2, y1: y - h / 2, x2: x + w / 2, y2: y + h / 2, rot, color: MAT_COLORS[mat], size: 3, fill: 'light' }, { mat, ...ph }),
+    ball: (x, y, r, mat, ph = {}) => mk({ type: 'ellipse', x1: x - r, y1: y - r, x2: x + r, y2: y + r, rot: 0, color: MAT_COLORS[mat], size: 3, fill: 'light' }, { mat, ...ph }),
+    fixedBox: (x, y, w, h, rot = 0) => mk({ type: 'rect', x1: x - w / 2, y1: y - h / 2, x2: x + w / 2, y2: y + h / 2, rot, color: ink, size: 3, fill: 'none' }, { mode: 'fixed' }),
+    line: (x1, y1, x2, y2, mat) => mk({ type: 'line', x1, y1, x2, y2, color: mat ? MAT_COLORS[mat] : ink, size: 5 }, mat ? { mat } : null),
+    shape: (pts, mode, mat) => { const P = []; for (const p of pts.concat([pts[0]])) P.push(p[0], p[1]); return mk({ type: 'stroke', pts: P, color: mat ? MAT_COLORS[mat] : ink, size: 4 }, { mode, ...(mat ? { mat } : {}) }); },
+    arrow: (x1, y1, x2, y2) => mk({ type: 'arrow', x1, y1, x2, y2, color: VCOL, size: 3 }),
+    text: (x, y, t, size = 18, color = ink) => mk({ type: 'text', x, y, text: t, color, size, rot: 0, chem: false }),
+    joint: (kind, a, b, pa, pb, extra) => { const j = makeJoint(kind, a, b, pa, pb, extra); objs.push(j); return j; },
+  };
+  return K;
+}
+const PRESETS = [
+  { id: 'drop', group: 'Start here', name: 'Falling & bouncing', note: 'Which one bounces highest? Turn on Trails, then press ▶ Play.', build(K) {
+    [['rubber', 'Rubber'], ['bouncy', 'Super ball'], ['plastic', 'Plastic'], ['metal', 'Metal']].forEach(([m, n], i) => {
+      const x = -270 + i * 180; K.ball(x, -330, 24, m); K.text(x - 38, -400, n, 16, MAT_COLORS[m]);
+    });
+  }, show: { trail: true } },
+  { id: 'galileo', group: 'Start here', name: 'Heavy vs light', note: 'Do they land together? Then set Air to High and try again.', build(K) {
+    K.ball(-150, -360, 30, 'metal'); K.text(-200, -425, 'Metal (heavy)', 16, MAT_COLORS.metal);
+    K.ball(150, -360, 30, 'wood'); K.text(105, -425, 'Wood (light)', 16, MAT_COLORS.wood);
+  } },
+  { id: 'ramp', group: 'Start here', name: 'Ramp & friction', note: 'Same slope, different materials: which ones slide? (friction vs. slope)', build(K) {
+    const A = [-420, -300], B = [200, 0], d = Math.hypot(B[0] - A[0], B[1] - A[1]), ux = (B[0] - A[0]) / d, uy = (B[1] - A[1]) / d, nx = uy, ny = -ux, ang = Math.atan2(uy, ux);
+    K.line(A[0], A[1], B[0], B[1]);
+    K.fixedBox(-420, -150, 30, 300);
+    let watch = null;
+    [['rubber', 'Rubber'], ['plastic', 'Plastic'], ['ice', 'Ice']].forEach(([m, n], i) => {
+      const t = 90 + i * 150, cx = A[0] + ux * t + nx * 30, cy = A[1] + uy * t + ny * 30;
+      const b = K.box(cx, cy, 50, 50, m, ang); K.text(cx - 20, cy - 70, n, 15, MAT_COLORS[m]);
+      if (m === 'plastic') watch = b;
+    });
+    return watch;
+  }, show: { force: true } },
+  { id: 'projectile', group: 'Motion', name: 'Throw (projectile)', note: 'The green arrow is the starting speed. Drag its tip to change it. Where will it land?', build(K) {
+    const b = K.ball(-400, -24, 20, 'rubber'); K.arrow(-400, -24, -400 + 60, -24 - 60);
+    K.box(-60, -42, 40, 80, 'wood'); K.text(-90, -110, 'target', 15, MAT_COLORS.wood);
+    return b;
+  }, show: { trail: true } },
+  { id: 'collide', group: 'Motion', name: 'Collisions & momentum', note: 'Tap a cart to see its momentum p = m·v. Is the total the same after they hit?', build(K) {
+    K.box(-300, -32, 60, 60, 'ice', 0); K.arrow(-300, -32, -230, -32);
+    K.box(60, -47, 120, 90, 'ice', 0);
+    K.text(-340, -100, 'small cart, moving', 15); K.text(10, -130, 'big cart, still', 15);
+  } },
+  { id: 'dominoes', group: 'Motion', name: 'Dominoes', note: 'One push… Try more space between them.', build(K) {
+    for (let i = 0; i < 10; i++) K.box(-250 + i * 55, -47, 14, 90, 'wood');
+    K.ball(-380, -22, 20, 'metal'); K.arrow(-380, -22, -330, -22);
+  } },
+  { id: 'tower', group: 'Motion', name: 'Knock down the tower', note: 'Drag the ball and throw it at the tower!', build(K) {
+    for (let r = 0; r < 5; r++) for (let i = 0; i < 5 - r; i++) K.box(60 + i * 54 + r * 27, -27 - r * 53.5, 50, 50, 'wood');
+    K.ball(-350, -30, 28, 'metal'); K.arrow(-350, -30, -230, -60);
+  } },
+  { id: 'pendulum', group: 'Energy', name: 'Pendulums', note: 'Does a longer string swing faster or slower? Tap a ball, then Graph: energy.', build(K) {
+    const a1 = K.ball(-200 + 250 * Math.sin(1), -440 + 250 * Math.cos(1), 20, 'metal'); K.joint('rod', null, a1, [-200, -440], [-200 + 250 * Math.sin(1), -440 + 250 * Math.cos(1)]);
+    const a2 = K.ball(200 + 150 * Math.sin(1), -440 + 150 * Math.cos(1), 20, 'metal'); K.joint('rope', null, a2, [200, -440], [200 + 150 * Math.sin(1), -440 + 150 * Math.cos(1)]);
+    K.text(-250, -480, 'long', 15); K.text(160, -480, 'short', 15);
+    return a1;
+  } },
+  { id: 'spring', group: 'Energy', name: 'Spring & mass', note: 'Bouncing on a spring: KE ↔ elastic PE. Select a spring to change its stiffness.', build(K) {
+    const m1 = K.box(-150, -230, 60, 50, 'metal'); K.joint('spring', null, m1, [-150, -460], [-150, -255], { len: 150 });
+    const m2 = K.box(150, -230, 60, 50, 'metal'); K.joint('spring', null, m2, [150, -460], [150, -255], { len: 150, hz: 3 });
+    K.text(-190, -500, 'soft spring', 15); K.text(110, -500, 'stiff spring', 15);
+    return m1;
+  } },
+  { id: 'cradle', group: 'Energy', name: "Newton's cradle", note: 'Momentum and energy pass along the line.', build(K) {
+    const r = 20, top = -440, L = 260;
+    for (let i = 0; i < 5; i++) {
+      const x0 = -84 + i * (2 * r + 2), a = i === 0 ? -0.75 : 0, x = x0 + L * Math.sin(a), y = top + L * Math.cos(a);
+      const b = K.ball(x, y, r - 1.5, 'metal', { e: 1, f: 0 });
+      K.joint('rod', null, b, [x0, top], [x, y]);
+    }
+    K.fixedBox(0, top - 10, 260, 20);
+  } },
+  { id: 'seesaw', group: 'Machines', name: 'Seesaw (lever)', note: 'Moments: heavy near the middle can balance light far out. Drag the blocks.', build(K) {
+    K.shape([[-40, 0], [40, 0], [0, -70]], 'fixed');
+    const plank = K.box(0, -84, 460, 16, 'wood');
+    K.joint('pin', null, plank, [0, -84], [0, -84]);
+    K.box(-50, -115, 40, 40, 'metal'); K.box(200, -115, 40, 40, 'wood'); K.box(150, -115, 40, 40, 'wood');
+  } },
+  { id: 'car', group: 'Machines', name: 'Car with motors', note: 'Select a motor (the round arrow) to change its speed. Can it climb the hill?', build(K) {
+    const body = K.box(-300, -70, 170, 36, 'plastic');
+    const w1 = K.ball(-360, -32, 28, 'rubber'), w2 = K.ball(-240, -32, 28, 'rubber');
+    K.joint('motor', body, w1, [-360, -32], [-360, -32]); K.joint('motor', body, w2, [-240, -32], [-240, -32]);
+    const hill = { type: 'stroke', pts: [], color: '#343a40', size: 5, id: uid(), ph: { mode: 'fixed' } };
+    for (let i = 0; i <= 30; i++) { const x = -60 + i * 16; hill.pts.push(x, -Math.max(0, 70 * Math.sin(Math.PI * (x + 60) / 480))); }
+    K.objs.push(hill);
+    return body;
+  } },
+  { id: 'bridge', group: 'Advanced', name: 'Rope bridge', note: 'Planks held by hinges. Drop the ball, or drag it along the bridge.', build(K) {
+    K.fixedBox(-310, -95, 40, 190); K.fixedBox(310, -95, 40, 190);
+    const n = 9, P = [], planks = [];   // hanging in a gentle curve, the way a rope bridge does
+    for (let i = 0; i <= n; i++) { const x = -290 + 580 * i / n; P.push([x, -206 + 45 * (1 - (x / 290) ** 2)]); }
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [P[i], P[i + 1]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      planks.push(K.box((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, L - 4, 12, 'wood', Math.atan2(b[1] - a[1], b[0] - a[0])));
+    }
+    K.joint('pin', null, planks[0], P[0], P[0]);
+    for (let i = 0; i + 1 < n; i++) K.joint('pin', planks[i], planks[i + 1], P[i + 1], P[i + 1]);
+    K.joint('pin', null, planks[n - 1], P[n], P[n]);
+    K.ball(-60, -420, 30, 'metal');
+  } },
+  { id: 'double', group: 'Advanced', name: 'Double pendulum (chaos)', note: 'Two linked swings: tiny changes give totally different paths.', build(K) {
+    const top = [0, -470], a = K.ball(170, -470, 18, 'metal'), b = K.ball(340, -470, 18, 'metal');
+    K.joint('rod', null, a, top, [170, -470]); K.joint('rod', a, b, [170, -470], [340, -470]);
+    K.fixedBox(0, -480, 80, 20);
+    return b;
+  }, show: { trail: true } },
+  { id: 'balloon', group: 'Advanced', name: 'Balloon on a string', note: 'A balloon floats up and pulls the string tight. Try No gravity.', build(K) {
+    const bl = K.ball(0, -330, 45, 'balloon'), w = K.box(0, -27, 50, 50, 'wood');
+    K.joint('rope', w, bl, [0, -50], [0, -285]);
+    K.box(-220, -32, 60, 60, 'plastic'); K.arrow(-220, -32, -160, -62);
+  } },
+];
+function loadPreset(id) {
+  const P = PRESETS.find(p => p.id === id);
+  if (!P) return;
+  physStop(); physDisarm(); finishInteractions();
+  if (page().objects.length) addPage(); else pushUndo();
+  const K = presetKit(), watch = P.build(K);
+  const v = page().view, fy = toWorld(0, H - 100)[1], [cx] = toWorld(W / 2, 0);
+  K.text(-430, -560, P.name, 26); K.text(-430, -522, P.note, 16, '#495057');
+  for (const o of K.objs) if (o.type === 'joint') { if (!o.a) o.pa = [o.pa[0] + cx, o.pa[1] + fy]; if (!o.b) o.pb = [o.pb[0] + cx, o.pb[1] + fy]; } else translateObj(o, cx, fy);
+  page().objects.push(...K.objs);
+  const S = physSet(); S.floorOn = true; S.floor = fy; S.g = 'earth'; S.air = 'off'; S.walls = false;
+  Object.assign(phys.show, { vel: true, force: false, trail: false, values: true }, P.show || {});
+  phys.watch = watch ? watch.id : null;
+  // fit the set-up on screen
+  if (!phys.on) physShow(true);
+  const R = physRoom(), room = R.x1 - R.x0;
+  const b = boundsOf(K.objs), pad = 30, bw = b.x1 - b.x0, bh = fy - b.y0;
+  v.z = clamp(Math.min((room - pad * 2) / bw, (H - 100 - pad) / bh, 1.4), 0.2, 2);
+  v.px = R.x0 + room / 2 - (b.x0 + bw / 2) * v.z; v.py = H - 100 - fy * v.z;
+  S.floor = fy;
+  viewChanged(); touch();
+  physUI();
+  toast(P.name + ': press ▶ Play', 2500);
+}
+
+// panel wiring
+function buildPhysPanel() {
+  const sel = $('#physPreset');
+  let grp = null;
+  sel.append(el('option', { value: '', textContent: 'Pick one…' }));
+  for (const p of PRESETS) {
+    if (!grp || grp.label !== p.group) { grp = el('optgroup', { label: p.group }); sel.append(grp); }
+    grp.append(el('option', { value: p.id, textContent: p.name }));
+  }
+  sel.addEventListener('change', () => { if (sel.value) loadPreset(sel.value); sel.value = ''; });
+  $$('#physPop [data-joint]').forEach(b => b.addEventListener('click', () => physArm(b.dataset.joint)));
+  const S = () => physSet();
+  $$('#physG [data-g]').forEach(b => b.addEventListener('click', () => { S().g = b.dataset.g; if (phys.world) phys.world.g = GRAVITY[S().g][1] * PXM; markDirty(); physUI(); }));
+  $$('#physAir [data-air]').forEach(b => b.addEventListener('click', () => { S().air = b.dataset.air; if (phys.world) phys.world.drag = AIR[S().air]; markDirty(); physUI(); }));
+  $('#physFloor').addEventListener('click', () => { if (physActive()) { toast('Stop first to change the floor'); return; } S().floorOn = !S().floorOn; markDirty(); physUI(); requestRender(); });
+  $('#physFloorHere').addEventListener('click', () => { if (physActive()) { toast('Stop first to change the floor'); return; } S().floorOn = true; S().floor = toWorld(0, H - 100)[1]; markDirty(); physUI(); requestRender(); });
+  $('#physWalls').addEventListener('click', () => { if (physActive()) { toast('Stop first to change the walls'); return; } S().walls = !S().walls; markDirty(); physUI(); toast(S().walls ? 'Walls at the screen edges when you press Play' : 'No walls'); });
+  $$('#physShow [data-show]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.show; phys.show[k] = !phys.show[k]; if (k === 'trail' && !phys.show.trail) phys.trails.clear(); physUI(); requestRender(); }));
+  $('#physGraph').addEventListener('click', () => addPhysGraph('motion'));
+  $('#physGraphE').addEventListener('click', () => addPhysGraph('energy'));
+  $('#physPlay').addEventListener('click', physToggle);
+  $('#physStop').addEventListener('click', () => physStop(false));
+  $('#physKeep').addEventListener('click', () => { physStop(true); toast('Kept where they are (Undo puts them back)'); });
+  $('#physStepBtn').addEventListener('click', physStepBtn);
+  $('#physSpeed').addEventListener('change', e => { phys.speed = +e.target.value; });
+  $('#physMore').addEventListener('click', () => { physPop.hidden = !physPop.hidden; });
+  $('#physOff').addEventListener('click', () => physShow(false));
+  $('#physClose').addEventListener('click', () => { physPop.hidden = true; });
+  $('#physBtn').addEventListener('click', () => { if (tvMode) autoCloseCube(); physShow(!phys.on); });
+  for (const p of [physPop, physbar]) { p.addEventListener('pointerdown', e => e.stopPropagation()); p.addEventListener('wheel', e => e.stopPropagation(), { passive: true }); }
+  $('#physHead').addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    const r = physPop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { physPop.style.left = clamp(ev.clientX - dx, 0, innerWidth - 80) + 'px'; physPop.style.top = clamp(ev.clientY - dy, 0, innerHeight - 40) + 'px'; physPop.style.right = 'auto'; };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+}
+/** keys while physics is on; true = handled */
+function physKey(e, k, ctrl) {
+  if (k === ' ' && !ctrl && (phys.on || physActive())) { e.preventDefault(); physToggle(); return true; }
+  if (physActive()) {
+    if (k === 'escape' || (ctrl && (k === 'z' || k === 'y'))) { e.preventDefault(); physStop(); return true; }
+    if (k === 'home' || (ctrl && k === 's')) return false;
+    if (k === '.' ) { physStepBtn(); return true; }
+    return true;   // no editing while it runs
+  }
+  if (phys.arm && k === 'escape') { physDisarm(); return true; }
+  return false;
+}
+function remapJoints(copies, pairs) {
+  const m = new Map(pairs);
+  for (const c of copies) if (c.type === 'joint') { if (c.a && m.has(c.a)) c.a = m.get(c.a); if (c.b && m.has(c.b)) c.b = m.get(c.b); }
+}
+
 // ---------------------------------------------------------------- commands & keys
 const COMMANDS = {
   new: newBoard, open: openFile, save: () => save(false), saveas: () => save(true),
@@ -2458,7 +3482,7 @@ $('#bigBtn').addEventListener('click', () => setTV(!tvMode));
 // ---------------------------------------------------------------- TV mode: the floating cube
 // The normal toolbar pieces are moved (not copied) into the cube's tabs, so every button keeps working.
 const cube = $('#cube'), cubeBtn = $('#cubeBtn'), cubePanel = $('#cubePanel');
-const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox'], color: ['#sidepanel'], lab: ['#molPanel', '#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
+const CUBE_LAYOUT = { tools: ['#tools', '#histGroup', '#zoomBox', '#physBtn'], color: ['#sidepanel'], lab: ['#molPanel', '#stampPanel'], page: ['#pagebar', '#bgBtn'], file: ['#fileGroup', '#bigBtn'] };
 const moved = [];   // [element, oldParent, oldNextSibling] in move order
 function setTV(on) {
   finishInteractions(); hideMenus();
@@ -2607,6 +3631,7 @@ addEventListener('keydown', e => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+  if (!modal && !editingObj && physKey(e, k, ctrl)) return;
   if (ctrl) {
     if (k === 'z' && e.shiftKey || k === 'y') { e.preventDefault(); redo(); }
     else if (k === 'z') { e.preventDefault(); undo(); }
@@ -2665,6 +3690,9 @@ function updateHint() {
   let t;
   if (modal) t = `${{ G: 'Move', S: 'Scale', R: 'Rotate' }[modal.kind]}${modal.axis ? ' · ' + modal.axis.toUpperCase() + ' axis' : ''} — click / Enter to confirm, right-click / Esc to cancel, X/Y lock axis, hold Ctrl to snap`;
   else if (editingObj) t = 'Typing — click outside, Esc or Ctrl+Enter to finish';
+  else if (physActive()) t = (phys.state === 'play' ? 'Playing' : 'Paused') + ' — drag things to push or throw them · tap one to see its numbers · drag the board to look around · Space pause/play · Esc stop';
+  else if (phys.arm) t = JOINT_NAMES[phys.arm] + ': ' + (ONE_POINT.has(phys.arm) ? 'tap where two things meet (on one thing only = fixed to the board)' : phys.first ? 'now tap the second end' : 'tap the first end (on empty board = fixed there)') + ' · Esc when done';
+  else if (phys.on) t = 'Physics: draw boxes, balls and closed shapes (they move), lines (fixed ground), an arrow from inside a shape (its starting speed) · Space or ▶ Play';
   else t = TOOL_HINTS[tool] + ' · wheel / pinch zoom · middle mouse pans';
   $('#hint').textContent = t;
 }
@@ -2689,6 +3717,7 @@ pages[0].view = { px: W / 2, py: H / 2, z: 1 };
 buildPalettes();
 buildStampGrid();
 buildMolPanel();
+buildPhysPanel();
 setFill(fillMode);
 setTool('pen');
 // TV mode: remembered choice, otherwise on for touch-first screens
