@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -11,7 +11,7 @@ const FONT = '"Segoe UI", system-ui, -apple-system, Arial, sans-serif';
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
-const Chem = window.BoardChem, Mol = window.BoardMol, Rx = window.BoardReact, Ink = window.BoardInk;
+const Chem = window.BoardChem, Mol = window.BoardMol, Rx = window.BoardReact, Ink = window.BoardInk, FX = window.BoardFX;
 const LONG_PRESS_MS = 550;
 const PALM_AREA = 60 * 60;   // touch contact bigger than this (px²) is treated as a palm
 
@@ -364,7 +364,7 @@ function drawObj(c, o) {
       break;
     }
     case 'stamp':
-      Chem.drawStamp(c, o);
+      Chem.drawStamp(c, FX.view(o), FX.hook);   // FX: reaction effects (colour fading, bubbles, flames…)
       break;
     case 'mol':
       Mol.draw(c, o, FONT);
@@ -394,6 +394,7 @@ function selectionHandles() {
 }
 function render() {
   renderQueued = false;
+  FX.tick(performance.now());
   const p = page(), v = p.view;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = p.bg; ctx.fillRect(0, 0, W, H);
@@ -402,6 +403,7 @@ function render() {
   for (const o of p.objects) if (o !== editingObj && !phys.hidden.has(o.id)) drawObj(ctx, o);
   if (drawing) drawObj(ctx, drawing);
   drawPhysWorld(ctx);
+  FX.drawTop(ctx);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // overlays (screen space)
@@ -436,6 +438,8 @@ function render() {
     ctx.beginPath(); ctx.arc(mouse.sx, mouse.sy, toolSize.eraser, 0, Math.PI * 2); ctx.stroke();
   }
   drawPhysOverlay(ctx);
+  FX.drawScreen(ctx, W, H);
+  if (FX.busy()) requestRender();   // keep animating while a reaction plays
 }
 
 // ---------------------------------------------------------------- selection helpers
@@ -1450,11 +1454,11 @@ function textItems(o) {
 
 // ---------------------------------------------------------------- mixing in glassware
 function selectedContainer() { const s = tool === 'select' ? selectedObjs() : []; return s.length === 1 && isContainer(s[0]) ? s[0] : null; }
-function containerAt(x, y, skip) {
+function containerAt(x, y, skip, test = isContainer) {
   const objs = page().objects;
   for (let i = objs.length - 1; i >= 0; i--) {
     const o = objs[i];
-    if (!isContainer(o) || (skip && skip.has(o))) continue;
+    if (!test(o) || (skip && skip.has(o))) continue;
     const b = boxOf(o), pad = Math.min(b.w, b.h) * 0.2;
     const [lx, ly] = o.rot ? rotPt(x, y, b.x + b.w / 2, b.y + b.h / 2, -o.rot) : [x, y];
     if (lx >= b.x - pad && lx <= b.x + b.w + pad && ly >= b.y - pad && ly <= b.y + b.h + pad) return o;
@@ -1473,7 +1477,7 @@ function dropIntoContainers(objs) {
   for (const o of objs) {
     if (o.type !== 'mol' && o.type !== 'text') continue;
     const b = boxOf(o), c = containerAt(b.x + b.w / 2, b.y + b.h / 2, set);
-    if (!c) continue;
+    if (!c) { if (flameTestAt(o, b, set)) n++; continue; }
     const labels = speciesLabels(o);
     try { labels.forEach(l => Rx.species(l)); } catch { if (o.type === 'mol' || o.chem) toast('Can\'t put "' + labels.join(', ') + '" in there'); continue; }
     if (!labels.length) continue;
@@ -1482,6 +1486,19 @@ function dropIntoContainers(objs) {
   }
   if (n) { pruneChem(); selectionChanged(); chemSelChanged(); touch(); }
   return n;
+}
+/** a metal compound dropped on a Bunsen burner: flame test (the molecule goes back where it was) */
+function flameTestAt(o, b, set) {
+  const burner = containerAt(b.x + b.w / 2, b.y + b.h / 2, set, q => q.type === 'stamp' && q.kind === 'burner');
+  if (!burner) return false;
+  const label = speciesLabels(o)[0];
+  const r = label && FX.flameTest(burner, label);
+  if (!r) { toast(label ? 'No flame colour for ' + Chem.formatChem(label) + ' — try a metal salt (NaCl, KCl, CuSO4…)' : 'Drop a formula on the burner'); return false; }
+  toast(Chem.formatChem('Flame test: ' + label + ' → ' + r.word + ' flame (' + r.el + ')'), 4000);
+  const bb = boxOf(burner);   // slide the formula beside the burner so the flame shows
+  translateObj(o, bb.x + bb.w + 8 - b.x, bb.y + bb.h * 0.15 - b.h / 2 - b.y);
+  touch();
+  return false;
 }
 // black / grey / white "liquid" in glassware is shown as water blue
 const greyish = col => { const m = /^#([0-9a-f]{6})$/i.exec(col || ''); if (!m) return false; const n = parseInt(m[1], 16), r = n >> 16, g = n >> 8 & 255, b = n & 255; return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
@@ -1500,9 +1517,12 @@ function addToContainer(c, labels) {
   const added = labels.map(l => Rx.species(l));
   let cur = (c.contents || []).map(x => ({ ...x }));
   if (!cur.length && c.fill && c.fill !== 'none') cur = [Rx.species('H2O')];   // liquid already in it = water
+  const before = { liquid: c.fill && c.fill !== 'none' ? (c.liquid || c.liquid0) : null, solid: c.solid || null, wet: cur.some(x => x.key === Rx.keyOf('H2O')) };
   const r = Rx.mix(cur, added);
   c.contents = r.contents.map(({ key, label, state }) => ({ key, label, state }));
   refreshLook(c, r.gas);
+  c.fx = FX.record(r, before, c, added);   // kept so it can be played again
+  FX.play(c, c.fx);
   if (r.steps.length) writeEquation(c, r.steps);
   const msg = r.steps.length ? (r.notes[r.notes.length - 1] || 'Reaction!') : 'No reaction — ' + added.map(x => x.label).join(' + ') + ' just mixes in';
   toast(Chem.formatChem(msg), 3500);
@@ -1546,11 +1566,14 @@ function containerItems(c, cx, cy) {
   return [
     { label: 'Put a substance in…', fn: () => askContainer(c, cx - stage.getBoundingClientRect().left, cy - stage.getBoundingClientRect().top) },
     { label: 'What is inside?', fn: () => toast(Chem.formatChem(has ? Rx.describe(c.contents) : 'Empty') + (has || c.ind ? '  ·  ' + Rx.indicator(c.contents || [])[1] : ''), 4000), disabled: !has && !c.ind },
-    { label: c.ind ? 'Take out the indicator' : 'Add universal indicator', fn: () => { pushUndo(); c.ind = !c.ind; refreshLook(c); touch(); if (c.ind) toast(Rx.indicator(c.contents || [])[1], 3000); } },
+    { label: c.ind ? 'Take out the indicator' : 'Add universal indicator', fn: () => { pushUndo(); const old = c.fill && c.fill !== 'none' ? c.liquid : null; c.ind = !c.ind; refreshLook(c); FX.swirl(c, old); touch(); if (c.ind) toast(Rx.indicator(c.contents || [])[1], 3000); } },
+    c.fx ? { label: 'Play the reaction again ▶', fn: () => { if (!FX.prefs.on) toast('Reaction effects are off (turn them on below)'); FX.play(c, c.fx); }, disabled: !FX.prefs.on } : null,
     { label: 'Pour out as molecules', fn: () => pourOut(c), disabled: !has },
     c.titr ? { label: 'Titration controls', fn: () => { titId = c.id; titInfo(); } } : null,
     c.kind !== 'burette' ? { label: 'Titration…', fn: () => openCalc('titration', { src: c, tit: titFromContents(c) }) } : null,
-    { label: 'Empty it', fn: () => { pushUndo(); c.contents = []; c.solid = null; c.gas = false; c.ind = false; c.fill = 'none'; c.level = null; c.titr = null; touch(); }, disabled: !has && (!c.fill || c.fill === 'none') },
+    { label: 'Empty it', fn: () => { pushUndo(); c.contents = []; c.solid = null; c.gas = false; c.ind = false; c.fill = 'none'; c.level = null; c.titr = null; c.fx = null; touch(); }, disabled: !has && (!c.fill || c.fill === 'none') },
+    { label: 'Reaction effects: ' + (FX.prefs.on ? 'on' : 'off'), fn: () => setFxPref('on', !FX.prefs.on) },
+    FX.prefs.on ? { label: 'Reaction sounds: ' + (FX.prefs.sound ? 'on' : 'off'), fn: () => setFxPref('sound', !FX.prefs.sound) } : null,
   ].filter(Boolean);
 }
 /** titration setup from what is already in the flask (first acid or base in it) */
@@ -2159,6 +2182,20 @@ $$('[data-formula]').forEach(b => {
   b.addEventListener('pointerdown', e => e.preventDefault());   // don't steal focus from the text box
   b.addEventListener('click', () => setFormula(b.dataset.formula === '1'));
 });
+function setFxPref(k, v) {
+  FX.setPref(k, v);
+  updateFxButtons();
+  toast(k === 'on' ? 'Reaction effects ' + (v ? 'on' : 'off') : 'Reaction sounds ' + (v ? 'on' : 'off'));
+}
+function updateFxButtons() {
+  $('#fxOn').classList.toggle('on', FX.prefs.on);
+  $('#fxSound').classList.toggle('on', FX.prefs.on && FX.prefs.sound);
+  $('#fxSound').disabled = !FX.prefs.on;
+}
+$('#fxOn').addEventListener('click', () => setFxPref('on', !FX.prefs.on));
+$('#fxSound').addEventListener('click', () => setFxPref('sound', !FX.prefs.sound));
+FX.setRedraw(requestRender);
+updateFxButtons();
 function setStampKind(k) {
   stampKind = k; savePrefs();
   $$('.stampBtn').forEach(b => b.classList.toggle('on', b.dataset.kind === k));
@@ -2354,7 +2391,7 @@ function pageMenu(x, y, i) {
 }
 function gotoPage(i) {
   if (i < 0 || i >= pages.length || i === current) return;
-  physStop(); physDisarm();
+  physStop(); physDisarm(); FX.clear();
   finishInteractions();
   current = i; selection.clear();
   structureChanged();
