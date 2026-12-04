@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.13.1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -1566,10 +1566,13 @@ function mathClusters(strokes) {
   const up = ok.map((_, k) => k), find = k => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; };
   for (let i = 0; i < ok.length; i++) {
     const A = ok[i].b;
-    for (let j = i + 1; j < ok.length && ok[j].b.x0 < A.x1 + H * 1.2; j++) {
+    for (let j = i + 1; j < ok.length && ok[j].b.x0 < A.x1 + H * 3; j++) {
       const B = ok[j].b, gx = Math.max(0, B.x0 - A.x1, A.x0 - B.x1), gy = Math.max(0, B.y0 - A.y1, A.y0 - B.y1);
       const dcy = Math.abs((A.y0 + A.y1) - (B.y0 + B.y1)) / 2;   // side by side on a line (a power sits half a line up)
-      if ((gx < H * 1.2 && (gy < H * 0.3 || dcy < H * 0.9)) || (gx <= 0 && gy < H * 0.6)) up[find(i)] = find(j);
+      const small = Math.min(A.h, B.h) < Math.max(A.h, B.h) * 0.75;   // a power written high up, beside its number
+      const dash = b => b.h < Math.max(b.w * 0.3, H * 0.15) && b.w < H * 2;   // a stroke of = or −, often left with a wide gap
+      if ((gx < H * 1.2 && (gy < H * 0.3 || dcy < H * 0.9)) || (gx <= 0 && gy < H * 0.6) ||
+          (small && gx < H * 0.8 && gy < H * 0.8) || ((dash(A) || dash(B)) && gx < H * 3 && dcy < H * 0.9)) up[find(i)] = find(j);
     }
   }
   const groups = new Map();
@@ -1584,7 +1587,20 @@ function mathClusters(strokes) {
     }
     return false;
   };
-  return [...groups.values()].filter(g => g.length >= 3 && g.length <= 120 && hasEq(g)).map(g => g.map(i => i.o));
+  // an = written well apart from what it asks about: join it to the writing on its left, level with it
+  const gl = [...groups.values()].map(g => ({ g, b: g.map(i => i.b).reduce(unionBox) }));
+  for (const e of gl) {
+    if (e.g.length > 3 || !hasEq(e.g)) continue;
+    const cy = (e.b.y0 + e.b.y1) / 2;
+    let best = null;
+    for (const o of gl) {
+      if (o === e || !o.g.length || o.b.x1 > e.b.x0 || e.b.x0 - o.b.x1 > H * 6 || o.g.length < 2) continue;
+      if (cy < o.b.y0 - H * 0.2 || cy > o.b.y1 + H * 0.2) continue;
+      if (!best || o.b.x1 > best.b.x1) best = o;
+    }
+    if (best) { best.g.push(...e.g); best.b = unionBox(best.b, e.b); e.g = []; }
+  }
+  return gl.map(x => x.g).filter(g => g.length >= 3 && g.length <= 120 && hasEq(g)).map(g => g.map(i => i.o));
 }
 /** every math line on the page: handwriting with an = in it, and text with an = in it */
 function mathSources() {
@@ -1596,7 +1612,7 @@ function mathSources() {
     seen.add(key);
     let lines = mathCache.get(key);
     if (!lines) {
-      try { lines = Ink.recognizeMath(cl.map(o => ({ pts: strokePairs(o), ref: o.id }))).map(L => ({ text: L.text, capH: L.capH, ids: L.groups.flat(), leaves: L.leaves })); }
+      try { lines = Ink.recognizeMath(cl.map(o => ({ pts: strokePairs(o), ref: o.id }))).map(L => ({ text: L.text, capH: L.capH, ids: L.groups.flat(), leaves: L.leaves, alts: (L.alts || []).map(a => a.text).filter(a => a !== L.text && a.includes('=')) })); }
       catch (e) { console.error(e); lines = []; }
       mathCache.set(key, lines);
     }
@@ -1609,7 +1625,7 @@ function mathSources() {
       const eb = end && end.refs.map(id => byId.get(id)).filter(Boolean).map(strokeBox).reduce(unionBox, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
       const cy = eb && isFinite(eb.y0) ? (eb.y0 + eb.y1) / 2 : (box.y0 + box.y1) / 2;
       const size = clamp(L.capH / 0.75, 10, 400);
-      out.push({ key: 'h:' + L.ids.slice().sort().join(','), text: L.text, x: box.x1 + size * 0.3, cy, size, y0: box.y0, x0: box.x0, src: st });
+      out.push({ key: 'h:' + L.ids.slice().sort().join(','), text: L.text, alts: L.alts, x: box.x1 + size * 0.3, cy, size, y0: box.y0, x0: box.x0, src: st });
     }
   }
   for (const k of mathCache.keys()) if (!seen.has(k)) mathCache.delete(k);
@@ -1637,6 +1653,17 @@ function runMath() {
   if (!src.length && !old.length) return;
   let res = new Map();
   try { res = window.BoardMath.notebook(src.map(s => ({ id: s.key, text: s.text }))); } catch (e) { console.error(e); }
+  // handwriting that asks but can't be worked out (x for ×, O for 0…): the next likeliest reading that can
+  for (const s of src) {
+    const r = res.get(s.key);
+    if (!s.alts || !s.alts.length || !r || !r.error || (r.kind !== 'ask' && r.kind !== 'solve')) continue;
+    for (const alt of s.alts) {
+      let r2 = null;
+      try { r2 = window.BoardMath.notebook(src.map(t => ({ id: t.key, text: t === s ? alt : t.text }))); } catch (e) { continue; }
+      const a = r2.get(s.key);
+      if (a && a.answer && (a.kind === 'ask' || a.kind === 'solve')) { s.text = alt; res = r2; break; }
+    }
+  }
   const want = new Map(), errs = [];
   for (const s of src) {
     const r = res.get(s.key);

@@ -817,12 +817,15 @@ function readMathAt(plain, comps, ref) {
     const rel = b.h / ref;
     let pos = 0;
     // = - + × sit in the middle of the line: only one high up is in a power
-    const posOp = k > 0 && !tiny(b, ref) && rel < 0.8 && b.cy < base - ref * 0.85 ? 1 : 0;
+    // a short dash (a minus, maybe in a power): not a dot, however small
+    const dash = b.w > Math.max(b.h * 2.5, ref * 0.1) && b.w < ref * 0.8 && b.h < ref * 0.2 && g.items.length === 1;
+    const posOp = k > 0 && (dash ? b.cy < base - ref * 0.72 : !tiny(b, ref) && rel < 0.8 && b.cy < base - ref * 0.85) ? 1 : 0;
     if (k > 0 && !tiny(b, ref) && rel < 0.8 && b.y1 < base - ref * 0.4 && b.y0 < base - ref * 0.85) pos = 1;   // raised: a power
     else if (k > 0 && !tiny(b, ref) && rel < 0.7 && b.y1 > base + ref * 0.15 && b.y0 > base - ref * 0.6) pos = -1;   // dropped: a subscript
     let cands;
     const ring = g.items.length === 1 && rel < 0.4 && b.w < ref * 0.4 && b.cy < base - ref * 0.6 && closedLoop(g.items[0].segs[0], b);
     if (ring) cands = [{ ch: '°', cost: -0.2 }, { ch: 'o', cost: 0.4 }, { ch: '0', cost: 0.6 }];
+    else if (dash && !isFlat(b, ref)) cands = [{ ch: '-', cost: 0 }, { ch: '.', cost: 1 }];
     else if (tiny(b, ref)) cands = b.cy < base - ref * 0.25 ? [{ ch: '·', cost: b.cy < mid - ref * 0.3 ? 1 : 0.2 }, { ch: '.', cost: 0.8 }] : [{ ch: '.', cost: 0 }];
     else {
       cands = classify(strokes).map(c => ({ ch: c.ch, cost: c.cost }));
@@ -905,8 +908,10 @@ function wordCost(w) {
   if (UNIT_WORDS.has(w)) return -0.35;
   if (LOOKALIKE.has(w[0]) && UNIT_WORDS.has(w.slice(1))) return 0.5;   // lm: 1m
   if ([...w].every(c => LOOKALIKE.has(c))) return 0.4 * w.length;   // lo, Ol: digits
-  // a known word inside (5kg, PV, nRT): letters side by side are fine, a known word likelier
-  return 0.15 * (w.length - 1);
+  // a known word inside (5kg, PV, nRT): letters side by side are fine, a known word likelier;
+  // l, I, O and o mixed in with other letters (xlO, OOIx) are most likely 1s and 0s
+  const look = [...w].filter(c => 'lIOo'.includes(c)).length;
+  return 0.15 * (w.length - 1) + (look >= 2 ? 0.3 * look : 0);
 }
 function mathStep(b, sl, c) {
   let t = b.text, cost = b.cost + c.cost, last = b.last, word = b.word, depth = b.depth, pos = b.pos;
@@ -974,6 +979,7 @@ function decodeMath(count, slot) {
     if (b.pos === 1) t += ')';
     if (b.depth > 0) { cost += 1.5 * b.depth; t += ')'.repeat(b.depth); }
     if (M_OP.has(b.last) && b.last !== '=') cost += 1.2;
+    if (/\d[xX]\s?10\^/.test(t)) cost += 1.2;   // 3x10^5 is a number in scientific form, not the letter x
     // a reading BoardMath understands is far likelier
     if (M) { try { for (const part of t.split('=').filter(x => x.trim() && !/^\s*\?/.test(x))) M.parse(part.replace(/\?/g, '')); } catch (e) { cost += 1.5; } }
     return { text: t, cost, chars: b.chars, spans: b.spans, lv: b.lv };
