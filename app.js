@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -11,7 +11,7 @@ const FONT = '"Segoe UI", system-ui, -apple-system, Arial, sans-serif';
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
-const Chem = window.BoardChem, Mol = window.BoardMol, Rx = window.BoardReact;
+const Chem = window.BoardChem, Mol = window.BoardMol, Rx = window.BoardReact, Ink = window.BoardInk;
 const LONG_PRESS_MS = 550;
 const PALM_AREA = 60 * 60;   // touch contact bigger than this (px²) is treated as a palm
 
@@ -31,6 +31,10 @@ const TOOL_KEYS = { v: 'select', 1: 'select', h: 'hand', p: 'pen', 2: 'pen', e: 
 const BOXY = new Set(['rect', 'ellipse', 'stamp']);   // objects stored as a box (x1,y1,x2,y2) + rotation
 
 // ---------------------------------------------------------------- prefs
+// handwriting the user has taught (corrections), kept on this device
+const INK_KEY = 'board_ink_v1';
+try { Ink.setSamples(JSON.parse(localStorage.getItem(INK_KEY) || '{}')); } catch { /* ignore */ }
+const saveInk = () => { try { localStorage.setItem(INK_KEY, JSON.stringify(Ink.samples())); } catch { /* full: keep going */ } };
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('board_prefs') || '{}') || {}; } catch { return {}; } })();
 let paletteName = PALETTES[prefs.palette] || prefs.palette === MY_COLORS ? prefs.palette : 'Default';
 let customColors = Array.isArray(prefs.custom) ? prefs.custom.filter(c => /^#[0-9a-f]{6}$/i.test(c)) : [];
@@ -427,7 +431,10 @@ function selectionChanged() {
   $('#selbar').hidden = !(selection.size && tool === 'select');
   // one handy chemistry button for the picked thing: glassware menu, pick its atoms, or text -> molecule
   const one = selection.size === 1 && tool === 'select' ? selectedObjs()[0] : null;
-  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)'] : one && one.type === 'text' ? ['Molecule', 'Turn this formula into a molecule'] : null;
+  const sel = tool === 'select' ? selectedObjs() : [];
+  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)']
+    : one && one.type === 'text' ? (textItems(one).length ? ['Chem ▾', 'Balance, fix the reading, molecule…'] : ['Molecule', 'Turn this formula into a molecule'])
+    : sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into formula text'] : null;
   $('#selCtx').hidden = !ctx;
   if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
   if (tvMode && isContainer(one)) setLabSub('mol');
@@ -538,6 +545,7 @@ function finishTextEdit() {
   if (editingIsNew) { if (txt) { pushUndo(); o.text = txt; page().objects.push(o); } }
   else if (txt !== o.text) {
     pushUndo();
+    if (txt && o.ink) { const n = learnFromText(o, txt); if (n) toast('Learned ' + n + ' of your characters — it will read them better', 3000); }
     if (txt) o.text = txt;
     else { page().objects = page().objects.filter(q => q !== o); selection.delete(o.id); }
   }
@@ -866,7 +874,11 @@ function endPointer(e) {
         const [bx, by] = toWorld(Math.max(d.sx, mouse.sx), Math.max(d.sy, mouse.sy));
         if (!d.additive) { chemSel.atoms.clear(); chemSel.bonds.clear(); }
         for (const o of page().objects) if (o.type === 'mol') for (const a of o.atoms) if (a.x >= ax && a.x <= bx && a.y >= ay && a.y <= by) chemSel.atoms.add(aKey(o, a));
-        chemSelChanged(); break;
+        chemSelChanged();
+        // handwriting the box covers turns into text
+        const ink = page().objects.filter(o => { if (o.type !== 'stroke') return false; const b = boundsOf([o]); return b.x0 >= ax && b.x1 <= bx && b.y0 >= ay && b.y1 <= by; });
+        if (ink.length) inkToText(ink);
+        break;
       }
       if (d.text) { textToMolecules(d.text); break; }
       if (d.box) { askContainer(d.box, mouse.sx, mouse.sy); break; }
@@ -1308,6 +1320,92 @@ const MOL_CMDS = {
   whole: () => setChemSel(targetMols().flatMap(m => m.atoms.map(a => aKey(m, a)))),
 };
 
+// ---------------------------------------------------------------- handwriting -> text
+const strokePairs = o => { const p = []; for (let i = 0; i + 1 < o.pts.length; i += 2) p.push([o.pts[i], o.pts[i + 1]]); return p; };
+/** pen strokes -> one formula text per written line; keeps the ink inside the text so it can learn and go back */
+function inkToText(strokes) {
+  strokes = strokes.filter(o => o.type === 'stroke' && o.pts && o.pts.length >= 2);
+  if (!strokes.length) return;
+  toast('Reading the handwriting…', 4000);
+  setTimeout(() => {
+    let lines;
+    try { lines = Ink.recognize(strokes.map(o => ({ pts: strokePairs(o), ref: o }))); } catch (e) { console.error(e); toast('Could not read that'); return; }
+    if (!lines.length) return;
+    pushUndo();
+    const objs = page().objects, made = [];
+    for (const L of lines) {
+      const used = L.groups.flat(), size = Math.max(8, L.capH / 0.7);
+      const t = { id: uid(), type: 'text', x: L.box.x0, y: L.top - size * 0.3, text: L.text, color: used[0].color, size, rot: 0, chem: L.chem };
+      t.ink = { strokes: used.map(o => clone(o)), groups: L.groups.map(g => g.map(o => used.indexOf(o))), chars: L.chars, read: L.text, at: [t.x, t.y], alts: (L.alts || []).map(a => a.text).filter(a => a !== L.text).slice(0, 4) };
+      objs.splice(objs.indexOf(used[0]), 0, t);
+      made.push(t);
+    }
+    const gone = new Set(lines.flatMap(L => L.groups.flat()));
+    page().objects = objs.filter(o => !gone.has(o));
+    selection.clear(); selectionChanged(); touch();
+    const t = made[made.length - 1];
+    let msg = made.length === 1 ? 'Read: ' + Chem.formatChem(t.text) : 'Read ' + made.length + ' lines';
+    if (made.some(m => !m.chem)) msg += ' — not chemistry, so written as seen';
+    const unbalanced = made.filter(m => { try { const b = Rx.balance(m.text); return b && b.changed; } catch { return false; } });
+    const stateless = made.some(m => m.chem && statesFor(m));
+    msg += unbalanced.length ? ' · not balanced: hold it → Balance' : stateless ? ' · no states: hold it → Add states' : ' · wrong? hold it → Fix (it learns)';
+    toast(msg, 5000);
+  }, 30);
+}
+/** after the text of handwriting was corrected: the strokes of each character teach the new reading */
+function learnFromText(o, newText) {
+  const ink = o.ink;
+  if (!ink || !ink.groups) return 0;
+  const n = ink.groups.length;
+  const toks = [Ink.tokens(newText, true), Ink.tokens(newText)].find(t => t.length === n);
+  if (!toks) return 0;
+  const groups = ink.groups.map(g => g.map(k => strokePairs(ink.strokes[k])));
+  const added = Ink.learn(groups, ink.chars, toks);
+  ink.chars = toks;
+  if (added) saveInk();
+  return added;
+}
+function inkBack(o) {
+  const ink = o.ink;
+  if (!ink) return;
+  pushUndo();
+  const dx = o.x - ink.at[0], dy = o.y - ink.at[1];
+  const strokes = ink.strokes.map(s => { const c = clone(s); c.id = uid(); for (let i = 0; i + 1 < c.pts.length; i += 2) { c.pts[i] += dx; c.pts[i + 1] += dy; } return c; });
+  const objs = page().objects;
+  objs.splice(objs.indexOf(o), 1, ...strokes);
+  selection.delete(o.id); selectionChanged(); touch();
+}
+function balanceText(o) {
+  let b = null;
+  try { b = Rx.balance(o.text); } catch { b = null; }
+  if (!b) { toast('Can not balance this one'); return; }
+  if (!b.changed) { toast('Already balanced'); return; }
+  pushUndo(); o.text = b.text; o.chem = true; touch();
+  toast('Balanced: ' + Chem.formatChem(b.text), 4000);
+}
+/** the equation with missing state symbols filled in, or null when nothing to add */
+function statesFor(o) {
+  if (!/->|→|<=>|⇌|<->|↔|=/.test(o.text)) return null;
+  let r = null;
+  try { r = Rx.addStates(o.text); } catch { r = null; }
+  return r && r.added ? r : null;
+}
+/** menu items for a text: balance, fix the reading, other readings, back to ink */
+function textItems(o) {
+  const items = [];
+  let b = null;
+  try { b = Rx.balance(o.text); } catch { b = null; }
+  if (b && b.changed) items.push({ label: 'Balance the equation', fn: () => balanceText(o) });
+  const st = statesFor(o);
+  if (st) items.push({ label: 'Add states (s) (l) (g) (aq)', fn: () => { pushUndo(); o.text = st.text; o.chem = true; touch(); toast('States: ' + Chem.formatChem(st.text), 4000); } });
+  if (o.ink) {
+    items.push({ label: 'Fix the reading (it learns)', fn: () => { if (tool !== 'select') setTool('select'); setSelection([o.id]); startTextEdit(o, false); } });
+    if (o.text === o.ink.read) for (const alt of o.ink.alts || []) items.push({ label: 'Read as ' + Chem.formatChem(alt), fn: () => { pushUndo(); const n = learnFromText(o, alt); o.text = alt; touch(); if (n) toast('Learned ' + n + ' of your characters'); } });
+    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) });
+  }
+  return items;
+}
+
 // ---------------------------------------------------------------- mixing in glassware
 function selectedContainer() { const s = tool === 'select' ? selectedObjs() : []; return s.length === 1 && isContainer(s[0]) ? s[0] : null; }
 function containerAt(x, y, skip) {
@@ -1428,7 +1526,7 @@ function molMenu(cx, cy, wx, wy) {
   } else {
     const hit = topHit(wx, wy);
     if (isContainer(hit)) items.push(...containerItems(hit, cx, cy), '-');
-    if (hit && hit.type === 'text') items.push({ label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
+    if (hit && hit.type === 'text') items.push(...textItems(hit), { label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
     const sx = mouse.sx, sy = mouse.sy;
     items.push({ label: 'New molecule here…', fn: () => askFormula(sx, sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy)) },
       { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Zoom to fit', fn: fitView });
@@ -1497,7 +1595,9 @@ function openCanvasMenu(cx, cy) {
   const one = selection.size === 1 ? selectedObjs()[0] : null;
   if (isContainer(one)) items.push(...containerItems(one, cx, cy), '-');
   else if (one && one.type === 'mol') items.push({ label: 'Pick atoms (chem select)', fn: () => enterChem(one, wx, wy) }, { label: 'Write its formula', fn: () => { pushUndo(); formulaTextFor(one); touch(); } }, '-');
-  else if (one && one.type === 'text') items.push({ label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
+  else if (one && one.type === 'text') items.push(...textItems(one), { label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
+  const inkSel = selectedObjs().filter(o => o.type === 'stroke');
+  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
     { label: 'Bring to front', fn: () => reorderSelection(true) },
@@ -1939,6 +2039,8 @@ $$('#labSwitch [data-lab]').forEach(b => b.addEventListener('click', () => setLa
 setLabSub('mol');
 $('#molMore').addEventListener('click', () => { setCubeTab('lab'); setLabSub('mol'); openCube(); });
 $('#selCtx').addEventListener('click', e => {
+  const strokes = selectedObjs().filter(o => o.type === 'stroke');
+  if (strokes.length && strokes.length === selection.size) { inkToText(strokes); return; }
   const one = selection.size === 1 ? selectedObjs()[0] : null;
   if (!one) return;
   const b = boxOf(one);
@@ -1947,7 +2049,12 @@ $('#selCtx').addEventListener('click', e => {
     const [sx, sy] = toScreen(b.x + b.w / 2, b.y);
     showMenu(r.left, r.bottom + 6, containerItems(one, sx + sr.left, sy + sr.top));
   } else if (one.type === 'mol') enterChem(one, b.x - 1e6, b.y - 1e6);
-  else if (one.type === 'text') textToMolecules(one);
+  else if (one.type === 'text') {
+    const items = textItems(one);
+    if (!items.length) { textToMolecules(one); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 6, items.concat('-', { label: 'Make molecule', fn: () => textToMolecules(one) }));
+  }
 });
 function applyCubeSize() {
   cubePanel.style.width = cubeSize ? clamp(cubeSize.w, 220, Math.max(220, W - 72)) + 'px' : '';
@@ -2081,10 +2188,10 @@ const TOOL_HINTS = {
   rect: 'Drag to draw a rectangle (Shift = square)', ellipse: 'Drag to draw an ellipse (Shift = circle)',
   text: 'Click to type · click outside or Esc to finish · click text to edit it · Formula: H2O → H₂O, Fe^3+ → Fe³⁺, -> → →, \\Delta → Δ',
   stamp: 'Tap to place the lab stamp · drag to set its size · Fill Light/Solid adds liquid in the current color · drop molecules into it to mix',
-  mol: 'Chem select: tap the board and type NH3 · tap a formula text to turn it into a molecule · tap atoms/bonds to pick them, drag to move · box-drag picks many · double-tap = whole molecule · tap a picked bond again: single/double/triple · drop a molecule into a beaker to mix',
+  mol: 'Chem select: box over handwriting turns it into text · tap the board and type NH3 · tap a formula text to turn it into a molecule · tap atoms/bonds to pick them, drag to move · box-drag picks many · double-tap = whole molecule · tap a picked bond again: single/double/triple · drop a molecule into a beaker to mix',
 };
 const TV_HINTS = {
-  mol: 'Tap the board and type a formula (NH3) · tap a text formula to make it a molecule · tap an atom to pick it · hold for more',
+  mol: 'Drag a box over handwriting to turn it into text · tap the board and type a formula (NH3) · tap an atom to pick it · hold for more',
   stamp: 'Tap the board to place glassware · cube → Lab → Glassware picks the kind and the liquid · drop molecules in to mix',
 };
 function updateHint() {

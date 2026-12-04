@@ -295,5 +295,108 @@ function indicator(cur) {
 }
 const describe = cur => cur.map(s => s.label + (s.state === 's' ? '(s)' : '')).join(', ');
 
-window.BoardReact = { mix, species, indicator, describe, look, keyOf, TABLE };
+// ------------------------------------------------------------ balancing
+const igcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a || 1; };
+// exact fractions [num, den] for the elimination
+const fr = (n, d = 1) => { if (d < 0) { n = -n; d = -d; } const g = igcd(n, d); return [n / g, d / g]; };
+const fsub = (a, b) => fr(a[0] * b[1] - b[0] * a[1], a[1] * b[1]);
+const fmul = (a, b) => fr(a[0] * b[0], a[1] * b[1]);
+const fdiv = (a, b) => fr(a[0] * b[1], a[1] * b[0]);
+/**
+ * "C3H8 + O2 -> CO2 + H2O" -> { text: "C3H8 + 5O2 -> 3CO2 + 4H2O", changed: true, coefs }.
+ * Keeps states, charges and the arrow as written; electrons "e^-" count as charge only.
+ * Returns null when it cannot be balanced in exactly one way.
+ */
+function balance(text) {
+  const parts = M.splitEquation(text);
+  const ai = parts.findIndex(p => p.op && p.op !== '+');
+  if (ai < 0 || parts.filter(p => p.op && p.op !== '+').length !== 1) return null;
+  const sp = [];
+  parts.forEach((p, i) => {
+    if (!p.s) return;
+    const body = p.s.replace(/^\d+\s*/, '');
+    const bare = body.replace(/\((s|l|g|aq)\)\s*$/, '').replace(/[↑↓]$/, '');
+    let counts, charge;
+    if (/^e\^?[-−]?$/.test(bare)) { counts = {}; charge = -1; }
+    else { const info = M.speciesInfo(bare); counts = info.counts; charge = info.charge; }
+    sp.push({ body, counts, charge, side: i < ai ? 1 : -1, old: +(p.s.match(/^\d+/) || [1])[0] });
+  });
+  if (sp.length < 2 || !sp.some(x => x.side > 0) || !sp.some(x => x.side < 0)) return null;
+  const els = [...new Set(sp.flatMap(x => Object.keys(x.counts)))];
+  const rows = els.map(e => sp.map(x => fr((x.counts[e] || 0) * x.side)));
+  if (sp.some(x => x.charge)) rows.push(sp.map(x => fr(x.charge * x.side)));
+  // reduced row echelon form
+  const n = sp.length, R = rows.map(r => r.slice()), piv = [];
+  let r = 0;
+  for (let c = 0; c < n && r < R.length; c++) {
+    const k = R.findIndex((row, i) => i >= r && row[c][0] !== 0);
+    if (k < 0) continue;
+    [R[r], R[k]] = [R[k], R[r]];
+    const p = R[r][c];
+    R[r] = R[r].map(v => fdiv(v, p));
+    for (let i = 0; i < R.length; i++) if (i !== r && R[i][c][0] !== 0) { const f = R[i][c]; R[i] = R[i].map((v, j) => fsub(v, fmul(f, R[r][j]))); }
+    piv.push(c); r++;
+  }
+  const free = [...Array(n).keys()].filter(c => !piv.includes(c));
+  if (free.length !== 1) return null;   // no answer, or more than one
+  const x = Array(n).fill(null);
+  x[free[0]] = fr(1);
+  piv.forEach((c, i) => { x[c] = fr(-R[i][free[0]][0], R[i][free[0]][1]); });
+  const den = x.reduce((l, v) => l * v[1] / igcd(l, v[1]), 1);
+  let ints = x.map(v => v[0] * den / v[1]);
+  if (ints.every(v => v <= 0)) ints = ints.map(v => -v);
+  if (ints.some(v => v <= 0)) return null;
+  const g = ints.reduce(igcd);
+  ints = ints.map(v => v / g);
+  const side = s => sp.map((q, i) => [q, ints[i]]).filter(([q]) => q.side === s).map(([q, k]) => (k > 1 ? k : '') + q.body).join(' + ');
+  const arrow = { '→': '->', '⇌': '<=>', '↔': '<->' }[parts[ai].op] || '->';
+  return { text: side(1) + ' ' + arrow + ' ' + side(-1), changed: sp.some((q, i) => q.old !== ints[i]), coefs: ints };
+}
+
+// ------------------------------------------------------------ state symbols
+const GAS_SP = new Set('H2 O2 O3 N2 Cl2 F2 CO2 CO CH4 C2H6 C3H8 C4H10 C2H4 C2H2 SO2 NO NO2 N2O H2S He Ne Ar'.split(' '));
+const LIQ_SP = new Set('H2O Br2 Hg C2H5OH CH3OH C6H6 C8H18 C6H14 C7H16'.split(' '));
+const AQ_SP = new Set('HCl HBr HI HF HNO3 H2SO4 H3PO4 H2CO3 CH3COOH HCOOH H2O2 H2SO3 HClO'.split(' '));
+/** (s) (l) (g) (aq) for one species, or '' when unsure. water: the equation happens in water */
+function stateOf(label, water) {
+  const body = label.replace(/^\d+\s*/, '').replace(/[↑↓]$/, '');
+  if (/^e\^?[-−]$/.test(body)) return '';
+  let info;
+  try { info = M.speciesInfo(body); } catch { return ''; }
+  const f = bodyOf(body), els = Object.keys(info.counts);
+  if (info.charge) return 'aq';
+  if (LIQ_SP.has(f)) return 'l';
+  if (GAS_SP.has(f)) return 'g';
+  if (AQ_SP.has(f)) return 'aq';
+  if (f === 'NH3') return water ? 'aq' : 'g';
+  if (els.length === 1) return ['C', 'S', 'P', 'Si', 'I'].includes(els[0]) || M.isMetal(els[0]) ? 's' : '';
+  if (f === 'C6H12O6' || f === 'C12H22O11') return water ? 'aq' : 's';
+  const io = safeIons(body);
+  if (io) return soluble(io) ? (water ? 'aq' : 's') : 's';
+  return '';
+}
+/** "Zn + HCl -> ZnCl2 + H2" -> "Zn(s) + HCl(aq) -> ZnCl2(aq) + H2(g)"; keeps states already written */
+function addStates(text) {
+  const parts = M.splitEquation(text);
+  const sp = parts.filter(p => p.s).map(p => p.s);
+  const has = s => /\((s|l|g|aq)\)\s*[↑↓]?$/.test(s);
+  const arrow = parts.findIndex(p => p.op && p.op !== '+');
+  const lhs = parts.slice(0, arrow < 0 ? parts.length : arrow).filter(p => p.s).map(p => p.s.replace(/^\d+\s*/, ''));
+  const dissolves = b => { if (AQ_SP.has(bodyOf(b))) return true; const io = safeIons(b); return !!(io && soluble(io)); };
+  // in water: a state already says so, water or an ion is in it, or two things react and one of them dissolves
+  const water = sp.some(s => /\(aq\)/.test(s) || /\^/.test(s)) || lhs.some(b => /^H2O\b/.test(b)) || (lhs.length > 1 && lhs.some(dissolves));
+  let added = 0;
+  const out = parts.map(p => {
+    if (p.op) return p.op === '+' ? ' + ' : ' ' + ({ '→': '->', '⇌': '<=>', '↔': '<->' }[p.op] || '->') + ' ';
+    if (has(p.s)) return p.s;
+    const st = stateOf(p.s, water);
+    if (!st) return p.s;
+    added++;
+    const m = p.s.match(/^(.*?)([↑↓]?)$/);
+    return m[1] + '(' + st + ')' + m[2];
+  }).join('');
+  return { text: out, added };
+}
+
+window.BoardReact = { mix, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf };
 })();

@@ -28,6 +28,16 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   Coloured ions tint the liquid (Cu²⁺ blue), solids settle at the bottom, gases bubble. Hold the glassware for:
   put a substance in, what is inside, universal indicator (pH colour), pour out as molecules, empty.
   With the glassware selected, the formula buttons in the panel put that substance straight in.
+- **Handwriting → text**: write an equation with the pen, then box it with the Molecule tool (or select the strokes and press
+  **To text**). It becomes formula text: `C3H8 + O2 -> CO2 + H2O`, `H3PO4(aq) + H2O(l) ⇌ H2PO4⁻(aq) + H3O⁺(aq)`.
+  It reads letters, numbers, subscripts, raised charges (`Fe³⁺`, `e⁻`), + → ⇌ ↑ ↓, brackets and the state symbols
+  (s) (l) (g) (aq), printed or joined-up. Several lines at once are fine. It runs on the board itself (no internet needed).
+  - It **learns your handwriting**: if a reading is wrong, hold it → **Fix the reading** (or double-tap it with Select) and
+    type it right — the strokes of the characters you changed are kept as examples of how you write them. **Read as …**
+    offers the next best readings. Learnt examples stay in this browser.
+  - Hold the text for **Balance the equation** (`C3H8 + O2 -> CO2 + H2O` → `C3H8 + 5O2 -> 3CO2 + 4H2O`, works with ions too),
+    **Add states** (fills in the missing ones: water (l), gases (g), dissolved salts/acids/ions (aq), metals and
+    precipitates (s)) and **Back to handwriting**.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Style / Lab / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it
