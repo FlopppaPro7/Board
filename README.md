@@ -38,6 +38,23 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   - Hold the text for **Balance the equation** (`C3H8 + O2 -> CO2 + H2O` → `C3H8 + 5O2 -> 3CO2 + 4H2O`, works with ions too),
     **Add states** (fills in the missing ones: water (l), gases (g), dissolved salts/acids/ions (aq), metals and
     precipitates (s)) and **Back to handwriting**.
+- **Equation tools** (hold an equation): **Net ionic equation** (full ionic equation, net ionic equation and the spectator ions,
+  e.g. `AgNO3 + NaCl -> AgCl + NaNO3` → `Ag⁺(aq) + Cl⁻(aq) → AgCl(s)`), **Amounts…** and, for ⇌, **Equilibrium constant K…**.
+- **Chemistry calculator** (hold the board → Chemistry calculator, or the Calculator button in the Molecules panel / Lab tab).
+  Every answer shows the working, and **Write on board** puts it on the board as formula text.
+  - **Amounts**: give grams, moles, a solution (M + mL) or a gas volume for any substances in an equation → moles and masses
+    of everything, the **limiting reagent**, what is left over, gas volumes at RTP and **% yield**.
+  - **pH**: strong and weak acids and bases, salts (NH₄Cl, CH₃COONa, Na₂CO₃), amphoteric ions (HCO₃⁻), buffers
+    (Henderson–Hasselbalch), H₂SO₄, H₃PO₄… The textbook working (Ka = x²/(c − x), √(Ka·c)…) plus the exact answer.
+  - **K**: the Kc (and Kp) expression with units, Kc from equilibrium concentrations, and **ICE tables** (find the equilibrium
+    concentrations from the starting ones and K).
+  - **Formulas**: n = m/M, c = n/V, C₁V₁ = C₂V₂, PV = nRT, pH ↔ [H⁺] ↔ pOH ↔ [OH⁻], Ka ↔ pKa ↔ Kb ↔ pKb, Ksp ↔ solubility.
+- **Titration**: pick what is in the flask and in the burette (e.g. 25.0 mL of 0.100 M CH₃COOH with 0.100 M NaOH) and the
+  indicator (it suggests the right one). It sets up a burette over a conical flask and a **pH curve** that draws itself as you add:
+  + drop, +0.5, +1, +5 mL or **Run** (slows to drop-by-drop near the end point and stops when the indicator changes colour).
+  The liquid takes the indicator's colour (phenolphthalein, methyl orange, methyl red, bromothymol blue, litmus, universal).
+  End points are marked on the curve; **Write result** writes the titre calculation (n = c × V, mole ratio, concentration).
+  Hold any flask or beaker → **Titration…** to use it.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.
   Tap the cube to open it (tabs: Tools / Style / Lab / Pages / File), drag it anywhere on the board. The cube shows the
   current tool and color. Pin button keeps it open while you draw; drag the corner grip to resize it

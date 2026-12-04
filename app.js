@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -179,6 +179,7 @@ function hitObj(o, x, y, tol) {
     case 'line': case 'arrow':
       return distSeg(x, y, o.x1, o.y1, o.x2, o.y2) <= tol + o.size / 2;
     case 'mol': return !!molHit(o, x, y, tol);
+    case 'graph': { const b = boxOf(o); return x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol; }
     case 'text': {
       const m = textMetrics(o), [lx, ly] = o.rot ? rotPt(x, y, o.x, o.y, -o.rot) : [x, y];
       return lx >= o.x - tol && lx <= o.x + m.w + tol && ly >= o.y - tol && ly <= o.y + m.h + tol;
@@ -363,6 +364,9 @@ function drawObj(c, o) {
     case 'mol':
       Mol.draw(c, o, FONT);
       break;
+    case 'graph':
+      drawGraph(c, o);
+      break;
   }
   c.restore();
 }
@@ -438,6 +442,8 @@ function selectionChanged() {
   $('#selCtx').hidden = !ctx;
   if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
   if (tvMode && isContainer(one)) setLabSub('mol');
+  if (one && one.titr && isContainer(one)) titId = one.id;
+  try { titInfo(); } catch { /* not ready yet */ }
   syncSizeUI();
   requestRender();
 }
@@ -1383,6 +1389,16 @@ function balanceText(o) {
   pushUndo(); o.text = b.text; o.chem = true; touch();
   toast('Balanced: ' + Chem.formatChem(b.text), 4000);
 }
+/** full ionic + net ionic equation written under the equation */
+function netIonicText(o) {
+  let r;
+  try { r = Rx.netIonic(o.text); } catch (e) { toast(e.message || 'Could not read the equation'); return; }
+  const lines = ['Ionic: ' + r.full];
+  if (r.net) lines.push('Net ionic: ' + r.net);
+  else lines.push('No net reaction: every ion is a spectator');
+  if (r.spectators.length) lines.push('Spectator ions: ' + r.spectators.join(', '));
+  writeLines(lines, o);
+}
 /** the equation with missing state symbols filled in, or null when nothing to add */
 function statesFor(o) {
   if (!/->|→|<=>|⇌|<->|↔|=/.test(o.text)) return null;
@@ -1396,6 +1412,12 @@ function textItems(o) {
   let b = null;
   try { b = Rx.balance(o.text); } catch { b = null; }
   if (b && b.changed) items.push({ label: 'Balance the equation', fn: () => balanceText(o) });
+  const isEq = /->|→|<=>|⇌|<->|↔/.test(o.text);
+  if (isEq) {
+    items.push({ label: 'Net ionic equation', fn: () => netIonicText(o) });
+    items.push({ label: 'Amounts (moles, limiting reagent)…', fn: () => openCalc('amounts', { eq: o.text, src: o }) });
+    if (/<=>|⇌/.test(o.text)) items.push({ label: 'Equilibrium constant K…', fn: () => openCalc('k', { eq: o.text, src: o }) });
+  }
   const st = statesFor(o);
   if (st) items.push({ label: 'Add states (s) (l) (g) (aq)', fn: () => { pushUndo(); o.text = st.text; o.chem = true; touch(); toast('States: ' + Chem.formatChem(st.text), 4000); } });
   if (o.ink) {
@@ -1506,9 +1528,453 @@ function containerItems(c, cx, cy) {
     { label: 'What is inside?', fn: () => toast(Chem.formatChem(has ? Rx.describe(c.contents) : 'Empty') + (has || c.ind ? '  ·  ' + Rx.indicator(c.contents || [])[1] : ''), 4000), disabled: !has && !c.ind },
     { label: c.ind ? 'Take out the indicator' : 'Add universal indicator', fn: () => { pushUndo(); c.ind = !c.ind; refreshLook(c); touch(); if (c.ind) toast(Rx.indicator(c.contents || [])[1], 3000); } },
     { label: 'Pour out as molecules', fn: () => pourOut(c), disabled: !has },
-    { label: 'Empty it', fn: () => { pushUndo(); c.contents = []; c.solid = null; c.gas = false; c.ind = false; c.fill = 'none'; touch(); }, disabled: !has && (!c.fill || c.fill === 'none') },
-  ];
+    c.titr ? { label: 'Titration controls', fn: () => { titId = c.id; titInfo(); } } : null,
+    c.kind !== 'burette' ? { label: 'Titration…', fn: () => openCalc('titration', { src: c, tit: titFromContents(c) }) } : null,
+    { label: 'Empty it', fn: () => { pushUndo(); c.contents = []; c.solid = null; c.gas = false; c.ind = false; c.fill = 'none'; c.level = null; c.titr = null; touch(); }, disabled: !has && (!c.fill || c.fill === 'none') },
+  ].filter(Boolean);
 }
+/** titration setup from what is already in the flask (first acid or base in it) */
+function titFromContents(c) {
+  const sp = (c.contents || []).map(x => x.label).find(l => { try { const k = Calc.kindOf(l).kind; return k !== 'neutral'; } catch { return false; } });
+  return sp ? { a: sp } : {};
+}
+// ---------------------------------------------------------------- chemistry calculator (amounts, pH, K, titration, formulas)
+const Calc = window.BoardCalc;
+const calcPop = $('#calcPop'), calcBody = $('#calcBody'), calcOut = $('#calcOut');
+let calcTab = 'amounts', calcLines = [], calcSrc = null;
+const CS = {   // what was typed, kept while the panel is closed
+  eq: '', given: {}, ph: [{ label: '', c: '' }, { label: '', c: '' }], keq: '', kmode: 'expr', kvals: {}, kK: '',
+  tit: { a: 'HCl', ca: '0.100', va: '25.0', b: 'NaOH', cb: '0.100', ind: 'auto' }, q: 'moles', qv: {}, qf: '',
+};
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+    else if (k === 'cls') e.className = v;
+    else if (v !== undefined && v !== null) e[k] = v;
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+}
+/** a text box that keeps its value in CS and recalculates as you type */
+function cin(get, set, ph, cls, rebuild) {
+  const i = el('input', { type: 'text', value: get() || '', placeholder: ph || '', cls: cls || '', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+  i.addEventListener('input', () => { set(i.value); if (!rebuild) calcRun(); });
+  if (rebuild) i.addEventListener('change', () => { set(i.value); calcRender(); });
+  i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && rebuild) { set(i.value); calcRender(); } });
+  return i;
+}
+const crow = (...kids) => el('div', { cls: 'crow' }, ...kids);
+const clab = (t, f) => el('span', { cls: f ? 'f' : '', textContent: f ? Chem.formatChem(t) : t });
+const unit = t => el('span', { cls: 'unit', textContent: t });
+const note = t => el('div', { cls: 'note', textContent: t });
+const N = v => Calc.num(v);
+
+function openCalc(tab, opts = {}) {
+  hideMenus();
+  if (tab) calcTab = tab;
+  calcSrc = opts.src || null;
+  if (opts.eq !== undefined) { if (calcTab === 'k') CS.keq = opts.eq; else { CS.eq = opts.eq; CS.given = {}; } }
+  if (opts.tit) Object.assign(CS.tit, opts.tit);
+  calcPop.hidden = false;
+  calcRender();
+}
+function closeCalc() { calcPop.hidden = true; }
+function calcRender() {
+  $$('#calcTabs [data-ctab]').forEach(b => b.classList.toggle('on', b.dataset.ctab === calcTab));
+  calcBody.innerHTML = '';
+  ({ amounts: renderAmounts, ph: renderPH, k: renderK, titration: renderTit, quick: renderQuick })[calcTab]();
+  calcRun();
+}
+/** recalculate and show the working */
+function calcRun() {
+  let r;
+  try { r = ({ amounts: runAmounts, ph: runPH, k: runK, titration: runTit, quick: runQuick })[calcTab](); }
+  catch (e) { r = { err: e && e.message ? (e.chem || !/^Can't read/.test(e.message) ? e.message : 'Could not read a formula') : 'Could not work it out' }; }
+  calcOut.innerHTML = '';
+  calcLines = [];
+  if (!r) return;
+  if (r.err) { calcOut.append(el('div', { cls: 'err', textContent: r.err })); return; }
+  if (r.big) calcOut.append(el('div', { cls: 'big' }, r.chip ? el('span', { cls: 'chip', style: 'background:' + r.chip }) : null, Chem.formatChem(r.big)));
+  for (const l of r.steps || []) calcOut.append(el('div', { cls: 'line', textContent: Chem.formatChem(l) }));
+  calcLines = (r.head ? [r.head] : []).concat(r.steps || []);
+  $('#calcWrite').disabled = !calcLines.length;
+}
+$$('#calcTabs [data-ctab]').forEach(b => b.addEventListener('click', () => { calcTab = b.dataset.ctab; calcRender(); }));
+$('#calcClose').addEventListener('click', closeCalc);
+$('#calcWrite').addEventListener('click', () => { if (calcLines.length) writeLines(calcLines, calcSrc); });
+$$('.calcOpen').forEach(b => b.addEventListener('click', () => { if (tvMode) autoCloseCube(); openCalc(b.dataset.calc); }));
+calcPop.addEventListener('pointerdown', e => e.stopPropagation());
+calcPop.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
+// drag the panel by its title
+$('#calcHead').addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  const r = calcPop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const mv = ev => { calcPop.style.left = clamp(ev.clientX - dx, 0, innerWidth - 80) + 'px'; calcPop.style.top = clamp(ev.clientY - dy, 0, innerHeight - 40) + 'px'; calcPop.style.right = 'auto'; };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+});
+/** move a w×h box down until it sits on empty board (skip: objects it may cover) */
+function freeSpot(x, y, w, h, skip) {
+  const boxes = page().objects.filter(o => !(skip || []).includes(o)).map(o => boundsOf([o])).filter(Boolean);
+  for (let k = 0; k < 300; k++) {
+    const hit = boxes.find(b => b.x0 < x + w && b.x1 > x && b.y0 < y + h && b.y1 > y);
+    if (!hit) break;
+    y = hit.y1 + Math.max(4, h * 0.04);
+  }
+  return [x, y];
+}
+/** pan (not zoom) so this box is on screen */
+function reveal(b) {
+  const v = page().view, [sx0, sy0] = toScreen(b.x0, b.y0), [sx1, sy1] = toScreen(b.x1, b.y1);
+  if (sx0 >= 0 && sy0 >= 0 && sx1 <= W && sy1 <= H) return;
+  v.px = W / 2 - (b.x0 + b.x1) / 2 * v.z; v.py = H / 2 - (b.y0 + b.y1) / 2 * v.z;
+  if ((b.x1 - b.x0) * v.z > W * 0.95 || (b.y1 - b.y0) * v.z > H * 0.95) v.py = 20 - b.y0 * v.z;
+  viewChanged();
+}
+/** formula text with the working, under the thing it came from (or in the middle of the screen) */
+function writeLines(lines, near) {
+  const z = page().view.z, size = Math.max(10, toolSize.text * 0.7) / z;
+  const t = { id: uid(), type: 'text', x: 0, y: 0, text: lines.join('\n'), color, size, rot: 0, chem: true };
+  if (near && page().objects.includes(near)) {
+    const b = boxOf(near), extra = isContainer(near) ? Chem.labelHeight(near) : 0;
+    t.x = b.x; t.y = b.y + b.h + extra + size * 0.6;
+    if (near.eqId) { const eq = page().objects.find(o => o.id === near.eqId); if (eq) { const e = boxOf(eq); t.y = Math.max(t.y, e.y + e.h + size * 0.5); } }
+  } else { const [x, y] = toWorld(W * 0.15, H * 0.3); t.x = x; t.y = y; }
+  const m = textMetrics(t);
+  [t.x, t.y] = freeSpot(t.x, t.y, m.w, m.h, near ? [near] : []);
+  pushUndo(); page().objects.push(t); touch();
+  reveal({ x0: t.x, y0: t.y, x1: t.x + m.w, y1: t.y + m.h });
+  if (tool !== 'select') setTool('select');
+  setSelection([t.id]);
+  toast('Written on the board');
+}
+
+// ---- amounts (stoichiometry)
+const KIND_OPTS = [['', '—'], ['mass', 'mass (g)'], ['mol', 'moles (mol)'], ['cv', 'solution (M + mL)'], ['gas', 'gas (L at RTP)']];
+function renderAmounts() {
+  calcBody.append(crow(clab('Equation'), cin(() => CS.eq, v => { CS.eq = v; CS.given = {}; }, 'Zn + HCl -> ZnCl2 + H2', '', true)));
+  let T = null;
+  try { T = CS.eq.trim() ? Calc.terms(CS.eq) : null; } catch { T = null; }
+  if (!T) { calcBody.append(note('Type an equation (it is balanced for you), then give the amount of one or more substances.')); return; }
+  if (T.balanced) calcBody.append(note('Balanced: ' + Chem.formatChem(T.text)));
+  T.list.forEach((x, i) => {
+    const g = CS.given[i] || (CS.given[i] = { kind: '', a: '', b: '' });
+    const opts = KIND_OPTS.concat(x.side ? [['made', 'mass made (g) → % yield']] : []);
+    const sel = el('select', {}, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: g.kind === v })));
+    sel.addEventListener('change', () => { g.kind = sel.value; calcRender(); });
+    sel.addEventListener('keydown', e => e.stopPropagation());
+    const row = crow(clab((x.coef > 1 ? x.coef : '') + x.label, true), sel);
+    if (g.kind) row.append(cin(() => g.a, v => { g.a = v; }, g.kind === 'cv' ? 'M' : g.kind === 'mol' ? 'mol' : g.kind === 'gas' ? 'L' : 'g', 'num'));
+    if (g.kind === 'cv') row.append(cin(() => g.b, v => { g.b = v; }, 'mL', 'num'));
+    calcBody.append(row);
+  });
+}
+function runAmounts() {
+  if (!CS.eq.trim()) return null;
+  const T = Calc.terms(CS.eq), given = {}, actual = {};
+  T.list.forEach((x, i) => {
+    const g = CS.given[i]; if (!g || !g.kind) return;
+    const a = N(g.a), b = N(g.b);
+    if (g.kind === 'mass') given[i] = { mass: a }; else if (g.kind === 'mol') given[i] = { mol: a };
+    else if (g.kind === 'cv') given[i] = { c: a, v: b }; else if (g.kind === 'gas') given[i] = { gas: a };
+    else if (g.kind === 'made') actual[i] = a;
+  });
+  if (!Object.keys(given).length) return { steps: [], err: 'Pick "mass", "moles"… for at least one substance and type the amount' };
+  const r = Calc.stoich(CS.eq, given, actual);
+  const big = r.limiting !== null ? 'Limiting: ' + r.rows[r.limiting].label : null;
+  return { big, steps: r.steps, head: r.steps[0] && r.steps[0].startsWith('Balanced') ? null : r.text };
+}
+
+// ---- pH
+function renderPH() {
+  CS.ph.forEach((x, i) => calcBody.append(crow(clab(i ? 'and' : 'Substance'), cin(() => x.label, v => { x.label = v; }, i ? 'CH3COONa (for a buffer)' : 'HCl, CH3COOH, NH3, NaOH…'), cin(() => x.c, v => { x.c = v; }, 'M', 'num'), unit('mol/L'))));
+  const add = el('button', { cls: 'btn small', textContent: '+ another substance', on: { click: () => { CS.ph.push({ label: '', c: '' }); calcRender(); } } });
+  if (CS.ph.length < 4) calcBody.append(add);
+  calcBody.append(note('Concentrations in the final solution. Strong & weak acids/bases, salts (NH4Cl, CH3COONa), buffers, H2SO4, H3PO4…'));
+}
+function runPH() {
+  const list = CS.ph.filter(x => x.label.trim()).map(x => ({ label: x.label.trim(), c: N(x.c) }));
+  if (!list.length) return null;
+  if (list.some(x => !(x.c > 0))) return { err: 'Type the concentration (mol/L) of each substance' };
+  const r = Calc.pH(list);
+  const u = Calc.indicatorColor('universal', r.pH);
+  return { big: 'pH = ' + Calc.fp(r.pH), chip: u.color, steps: r.steps.concat(['Universal indicator: ' + u.word]), head: list.map(x => Calc.fmt(x.c) + ' M ' + x.label).join(' + ') };
+}
+
+// ---- equilibrium constant
+function renderK() {
+  calcBody.append(crow(clab('Equation'), cin(() => CS.keq, v => { CS.keq = v; CS.kvals = {}; }, 'N2(g) + 3H2(g) <=> 2NH3(g)', '', true)));
+  const seg = el('div', { cls: 'seg' }, ...[['expr', 'K expression'], ['value', 'K from [ ]'], ['ice', 'ICE: find [ ]']].map(([m, t]) =>
+    el('button', { cls: 'btn small' + (CS.kmode === m ? ' on' : ''), textContent: t, on: { click: () => { CS.kmode = m; calcRender(); } } })));
+  seg.querySelectorAll('button').forEach((b, i) => { b.dataset.kmode = ['expr', 'value', 'ice'][i]; });
+  calcBody.append(seg);
+  if (CS.kmode === 'expr') { calcBody.append(note('Solids (s), liquids (l) and water as the solvent are left out of K.')); return; }
+  let ts = null;
+  try { ts = CS.keq.trim() ? Calc.kExpression(CS.keq).terms : null; } catch { ts = null; }
+  if (!ts) return;
+  calcBody.append(note(CS.kmode === 'value' ? 'Concentrations at equilibrium (mol/L):' : 'Starting concentrations (mol/L), 0 if none:'));
+  for (const x of ts) calcBody.append(crow(clab('[' + x.label + ']', true), cin(() => CS.kvals[x.label], v => { CS.kvals[x.label] = v; }, CS.kmode === 'ice' ? '0' : 'M', 'num'), unit('M')));
+  if (CS.kmode === 'ice') calcBody.append(crow(clab('Kc ='), cin(() => CS.kK, v => { CS.kK = v; }, 'e.g. 50 or 4.6e-3', 'num')));
+}
+function runK() {
+  if (!CS.keq.trim()) return null;
+  if (CS.kmode === 'expr') { const r = Calc.kExpression(CS.keq); return { big: r.lines[0], steps: r.lines.slice(1), head: CS.keq }; }
+  const vals = Object.fromEntries(Object.entries(CS.kvals).map(([k, v]) => [k, N(v)]));
+  if (CS.kmode === 'value') { const r = Calc.kValue(CS.keq, vals); return { big: 'Kc = ' + Calc.fmt(r.k), steps: r.steps, head: CS.keq }; }
+  const r = Calc.ice(CS.keq, Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, Number.isFinite(v) ? v : 0])), N(CS.kK));
+  return { big: 'x = ' + Calc.fmt(r.x) + ' M', steps: r.steps, head: CS.keq };
+}
+
+// ---- titration
+const titSetup = t => ({ analyte: { label: t.a.trim(), c: N(t.ca), v: N(t.va) }, titrant: { label: t.b.trim(), c: N(t.cb) } });
+function renderTit() {
+  const t = CS.tit;
+  calcBody.append(note('In the flask (conical flask):'));
+  calcBody.append(crow(clab('Substance'), cin(() => t.a, v => { t.a = v; }, 'HCl'), cin(() => t.ca, v => { t.ca = v; }, 'M', 'num'), unit('M')));
+  calcBody.append(crow(clab('Volume'), cin(() => t.va, v => { t.va = v; }, 'mL', 'num'), unit('mL')));
+  calcBody.append(note('In the burette:'));
+  calcBody.append(crow(clab('Substance'), cin(() => t.b, v => { t.b = v; }, 'NaOH'), cin(() => t.cb, v => { t.cb = v; }, 'M', 'num'), unit('M')));
+  const sel = el('select', {}, ...[['auto', 'best one for this titration'], ...Object.keys(Calc.INDICATORS).map(k => [k, k]), ['none', 'none']].map(([v, tx]) => el('option', { value: v, textContent: tx, selected: t.ind === v })));
+  sel.addEventListener('change', () => { t.ind = sel.value; calcRun(); });
+  calcBody.append(crow(clab('Indicator'), sel));
+  const at = calcSrc && isContainer(calcSrc) && calcSrc.kind !== 'burette' ? calcSrc : null;
+  calcBody.append(el('button', { cls: 'btn small wide', textContent: at ? 'Set up on this flask' : 'Set up on the board', title: 'Burette over a flask with the indicator, and the pH curve drawn as you add', on: { click: () => startTitration(at) } }));
+}
+function runTit() {
+  const s = titSetup(CS.tit);
+  if (!s.analyte.label || !s.titrant.label) return null;
+  const r = Calc.titration(s), A = s.analyte, B = s.titrant;
+  const ind = CS.tit.ind === 'auto' ? r.indicator : CS.tit.ind;
+  const steps = ['Flask: ' + Calc.fmt(A.v) + ' mL of ' + Calc.fmt(A.c) + ' M ' + A.label + ' (pH ' + Calc.fp(r.start) + ')', 'Burette: ' + Calc.fmt(B.c) + ' M ' + B.label];
+  const nA = A.c * A.v / 1000;
+  steps.push('n(' + A.label + ') = c × V = ' + Calc.fmt(A.c) + ' × ' + Calc.fmt(A.v / 1000) + ' = ' + Calc.fmt(nA) + ' mol');
+  steps.push(A.label + ' : ' + B.label + ' = ' + r.per[1] + ' : ' + r.per[0] + '  →  V(' + B.label + ') = ' + Calc.fmt(nA * r.per[0] / r.per[1]) + ' mol ÷ ' + Calc.fmt(B.c) + ' M = ' + Calc.fmt(r.veq) + ' mL');
+  r.eqs.forEach((e, i) => steps.push((r.eqs.length > 1 ? 'End point ' + (i + 1) : 'End point') + ': ' + Calc.fmt(e.v) + ' mL, pH ' + Calc.fp(e.pH)));
+  if (!r.eqs.length) steps.push('No sharp end point: the pH changes slowly (weak acid + weak base?)');
+  if (r.indicator) { const I = Calc.INDICATORS[r.indicator]; steps.push('Good indicator: ' + r.indicator + (I ? ' (changes at pH ' + I.lo + '–' + I.hi + ', ' + I.aw + ' → ' + I.bw + ')' : '')); }
+  if (ind && ind !== 'none' && ind !== r.indicator && r.eqs.length) {
+    const I = Calc.INDICATORS[ind], e = r.eqs[r.eqs.length - 1];
+    if (I && (e.pH < I.lo - 1.5 || e.pH > I.hi + 1.5)) steps.push('⚠ ' + ind + ' changes at pH ' + I.lo + '–' + I.hi + ': too far from the end point (pH ' + Calc.fp(e.pH) + ')');
+  }
+  return { big: 'End point ≈ ' + Calc.fmt(r.eqs.length ? r.eqs[r.eqs.length - 1].v : r.veq) + ' mL', steps, head: 'Titration of ' + A.label + ' with ' + B.label };
+}
+
+// ---- formulas
+function renderQuick() {
+  const sel = el('select', {}, ...Object.entries(Calc.QUICK).map(([k, q]) => el('option', { value: k, textContent: q.name, selected: CS.q === k })));
+  sel.addEventListener('change', () => { CS.q = sel.value; CS.qv = {}; calcRender(); });
+  calcBody.append(sel);
+  const Q = Calc.QUICK[CS.q];
+  if (Q.formula) calcBody.append(crow(clab('Formula'), cin(() => CS.qf, v => { CS.qf = v; }, CS.q === 'ksp' ? 'AgCl, PbI2, Mg(OH)2' : 'H2O, NaCl, CuSO4.5H2O')));
+  for (const [id, label, u] of Q.fields) calcBody.append(crow(clab(label), cin(() => CS.qv[id], v => { CS.qv[id] = v; }, '', 'num'), unit(u)));
+  calcBody.append(note(Q.one || Q.formula ? 'Fill in one box.' : 'Fill in all the boxes but the one you want.'));
+}
+function runQuick() {
+  const Q = Calc.QUICK[CS.q], have = Q.fields.filter(([id]) => Number.isFinite(N(CS.qv[id])));
+  if (!have.length && !(Q.formula && CS.qf.trim())) return null;
+  const r = Calc.quick(CS.q, CS.qv, CS.qf.trim());
+  const miss = Q.fields.find(([id]) => !Number.isFinite(N(CS.qv[id])) && r[id] !== undefined);
+  return { big: miss ? miss[1] + ' = ' + (/^p/.test(miss[0]) ? Calc.fp(r[miss[0]]) : Calc.fmt(r[miss[0]])) + (miss[2] ? ' ' + miss[2] : '') : null, steps: r.steps };
+}
+
+// ---------------------------------------------------------------- titration on the board
+// The flask keeps the setup: flask.titr = { a, ca, va, b, cb, ind, vb, buretteId, graphId, endV }
+let titId = null, titTimer = null;
+const titCache = new Map();   // flask id + setup -> curve
+const titFlask = () => titId && page().objects.find(o => o.id === titId && o.titr) || null;
+function titCurve(t) {
+  const k = [t.a, t.ca, t.va, t.b, t.cb].join('|');
+  if (!titCache.has(k)) titCache.set(k, Calc.titration({ analyte: { label: t.a, c: t.ca, v: t.va }, titrant: { label: t.b, c: t.cb } }));
+  return titCache.get(k);
+}
+function startTitration(at) {
+  const s = titSetup(CS.tit);
+  let r;
+  try { r = Calc.titration(s); } catch (e) { toast(e.message || 'Can\'t set up this titration', 3500); return; }
+  const ind = CS.tit.ind === 'auto' ? (r.indicator || 'universal') : CS.tit.ind;
+  pushUndo();
+  const z = page().view.z, objs = page().objects;
+  let flask = at;
+  if (!flask) {
+    const fw = 120 / z, fh = 150 / z;
+    let [cx, cy] = toWorld(W * 0.3, H * 0.66);
+    // the whole set-up (burette above, graph to the right) needs empty board: else go right of everything
+    const area = () => ({ x0: cx - fw / 2, y0: cy - fh / 2 - fh * 1.9, x1: cx + fw * 4.4, y1: cy + fh / 2 + fh * 0.4 });
+    const a0 = area(), busy = page().objects.some(o => { const b = boundsOf([o]); return b && b.x0 < a0.x1 && b.x1 > a0.x0 && b.y0 < a0.y1 && b.y1 > a0.y0; });
+    if (busy) { const all = boundsOf(page().objects); cx = all.x1 + fw * 1.2; }
+    flask = { id: uid(), type: 'stamp', kind: 'flask', x1: cx - fw / 2, y1: cy - fh / 2, x2: cx + fw / 2, y2: cy + fh / 2, rot: 0, color, size: toolSize.stamp, fill: 'light', liquid: '#a5d8ff' };
+    objs.push(flask);
+  }
+  const fb = boxOf(flask), bw = fb.w * 0.3, bh = fb.h * 2;
+  let bur = flask.titr && objs.find(o => o.id === flask.titr.buretteId);
+  if (!bur) {
+    bur = { id: uid(), type: 'stamp', kind: 'burette', rot: 0, color: flask.color, size: flask.size, fill: 'light', liquid: '#a5d8ff' };
+    objs.push(bur);
+  }
+  const cx = fb.x + fb.w / 2, tipY = fb.y + fb.h * 0.12;
+  bur.x1 = cx - bw / 2; bur.x2 = cx + bw / 2; bur.y2 = tipY; bur.y1 = tipY - bh;
+  let g = flask.titr && objs.find(o => o.id === flask.titr.graphId);
+  if (!g) {
+    const gw = fb.w * 2.8, gh = fb.h * 1.9;
+    g = { id: uid(), type: 'graph', x1: fb.x + fb.w * 1.5, y1: fb.y + fb.h - gh, x2: fb.x + fb.w * 1.5 + gw, y2: fb.y + fb.h, rot: 0, color: flask.color, size: flask.size };
+    objs.push(g);
+  }
+  Object.assign(g, { title: 'pH curve: ' + s.titrant.label + ' into ' + s.analyte.label, xlab: 'Volume of ' + s.titrant.label + ' added (mL)', ylab: 'pH', xmax: r.vmax, pts: [], eqs: [], cur: null });
+  flask.contents = [Rx.species(s.analyte.label)].map(({ key, label, state }) => ({ key, label, state }));
+  flask.eqId = null; flask.gas = false; flask.solid = null; flask.ind = false; flask.fill = 'light';
+  flask.titr = { a: s.analyte.label, ca: s.analyte.c, va: s.analyte.v, b: s.titrant.label, cb: s.titrant.c, ind, vb: 0, buretteId: bur.id, graphId: g.id, endV: null };
+  titId = flask.id;
+  flask.titr.startWord = (titApply(flask).col || {}).word || null;
+  touch();
+  reveal(boundsOf([flask, bur, g]));
+  closeCalc();
+  if (tool !== 'select') setTool('select');
+  setSelection([flask.id]);
+  toast('Ready: ' + Calc.fmt(s.analyte.v) + ' mL of ' + s.analyte.label + (ind !== 'none' ? ' with ' + ind : '') + '. Add from the burette with the buttons below', 4500);
+}
+/** colours, levels and the graph for the volume added so far */
+function titApply(f) {
+  const t = f.titr, objs = page().objects, r = titCurve(t);
+  const ph = Calc.titrationPH({ analyte: { label: t.a, c: t.ca, v: t.va }, titrant: { label: t.b, c: t.cb } }, t.vb);
+  const col = t.ind && t.ind !== 'none' ? Calc.indicatorColor(t.ind, ph) : null;
+  f.liquid = col ? col.color : '#a5d8ff'; f.fill = col ? 'solid' : 'light';
+  const S = Chem.STAMPS[f.kind];
+  f.level = Math.max(S.liquidTop - 26, S.liquidTop - 26 * t.vb / Math.max(r.vmax, 1));
+  const bur = objs.find(o => o.id === t.buretteId);
+  if (bur) { bur.level = 2 + 76 * ((t.vb % 50) / 50); bur.fill = 'light'; }
+  const g = objs.find(o => o.id === t.graphId);
+  if (g) {
+    g.pts = r.pts.filter(p => p[0] <= t.vb).map(p => [+p[0].toFixed(3), +p[1].toFixed(3)]);
+    g.pts.push([t.vb, ph]);
+    g.cur = [t.vb, ph];
+    g.eqs = r.eqs.filter(e => e.v <= t.vb + 1e-9).map(e => ({ v: e.v, pH: e.pH }));
+    g.xmax = Math.max(r.vmax, Math.ceil(t.vb / 5) * 5);
+  }
+  return { ph, col };
+}
+function titInfo() {
+  const f = titFlask(), bar = $('#titbar');
+  bar.hidden = !f;
+  if (!f) { titStop(); return; }
+  const t = f.titr, ph = Calc.titrationPH({ analyte: { label: t.a, c: t.ca, v: t.va }, titrant: { label: t.b, c: t.cb } }, t.vb);
+  const col = t.ind && t.ind !== 'none' ? Calc.indicatorColor(t.ind, ph) : null;
+  const info = $('#titInfo');
+  info.innerHTML = '';
+  if (col) info.append(el('span', { cls: 'chip', style: 'background:' + col.color }));
+  info.append(Chem.formatChem(t.b + ' added: ' + t.vb.toFixed(2) + ' mL · pH ' + Calc.fp(ph) + (col ? ' · ' + col.word : '')));
+  $('#titRun').textContent = titTimer ? '❚❚ Stop' : '▶ Run';
+}
+function titAdd(dv) {
+  const f = titFlask(); if (!f) return;
+  const t = f.titr, before = titApply(f).col;
+  const r = titCurve(t), lim = Math.max(100, r.vmax);
+  t.vb = clamp(+(t.vb + dv).toFixed(2), 0, lim);
+  const after = titApply(f).col;
+  const start = t.startWord || (before && before.word);
+  if (before && after && before.word === start && after.word !== start && t.endV === null) {
+    t.endV = t.vb;
+    toast('End point! ' + start + ' → ' + after.word + ' at ' + t.vb.toFixed(2) + ' mL', 4000);
+    titStop();
+  }
+  const bur = page().objects.find(o => o.id === t.buretteId);
+  if (bur) { bur.drip = true; clearTimeout(bur._dt); bur._dt = setTimeout(() => { bur.drip = false; requestRender(); }, 160); }
+  touch(); titInfo();
+}
+function titStop() { if (titTimer) { clearInterval(titTimer); titTimer = null; } $('#titRun').textContent = '▶ Run'; }
+function titRun() {
+  if (titTimer) { titStop(); return; }
+  const f = titFlask(); if (!f) return;
+  pushUndo();
+  f.titr.endV = null;
+  titTimer = setInterval(() => {
+    const g = titFlask();
+    if (!g) { titStop(); return; }
+    const t = g.titr, r = titCurve(t);
+    if (t.vb >= r.vmax) { titStop(); toast('Burette run to ' + r.vmax + ' mL'); return; }
+    // slow down (drop by drop) where the pH climbs fast, like a real titration
+    const p0 = Calc.titrationPH({ analyte: { label: t.a, c: t.ca, v: t.va }, titrant: { label: t.b, c: t.cb } }, t.vb);
+    const p1 = Calc.titrationPH({ analyte: { label: t.a, c: t.ca, v: t.va }, titrant: { label: t.b, c: t.cb } }, t.vb + 0.25);
+    const dv = Math.abs(p1 - p0) > 0.3 ? 0.05 : r.vmax > 50 ? 0.5 : 0.25;
+    const end = t.endV;
+    titAdd(dv);
+    if (!t.ind || t.ind === 'none') { const e = r.eqs.find(q => q.v > t.vb - dv && q.v <= t.vb); if (e && end === null) { t.endV = t.vb; titStop(); toast('Equivalence point at ' + e.v.toFixed(2) + ' mL (pH ' + Calc.fp(e.pH) + ')', 4000); } }
+  }, 60);
+  titInfo();
+}
+function titWrite() {
+  const f = titFlask(); if (!f) return;
+  const t = f.titr, r = titCurve(t);
+  const v = t.endV !== null ? t.endV : (r.eqs.length ? r.eqs[r.eqs.length - 1].v : t.vb);
+  const nB = t.cb * v / 1000, nA = nB * r.per[1] / r.per[0];
+  const lines = [
+    'Titration: ' + Calc.fmt(t.va) + ' mL of ' + t.a + ' with ' + Calc.fmt(t.cb) + ' M ' + t.b + (t.ind && t.ind !== 'none' ? ' (' + t.ind + ')' : ''),
+    'End point at ' + v.toFixed(2) + ' mL of ' + t.b,
+    'n(' + t.b + ') = c × V = ' + Calc.fmt(t.cb) + ' × ' + Calc.fmt(v / 1000) + ' = ' + Calc.fmt(nB) + ' mol',
+    'n(' + t.a + ') = ' + r.per[1] + '/' + r.per[0] + ' × ' + Calc.fmt(nB) + ' = ' + Calc.fmt(nA) + ' mol',
+    'c(' + t.a + ') = n / V = ' + Calc.fmt(nA) + ' ÷ ' + Calc.fmt(t.va / 1000) + ' = ' + Calc.fmt(nA / (t.va / 1000)) + ' M',
+  ];
+  const g = page().objects.find(o => o.id === t.graphId);
+  writeLines(lines, g || f);
+}
+$$('#titbar [data-tit]').forEach(b => b.addEventListener('click', () => {
+  const a = b.dataset.tit, f = titFlask();
+  if (!f) return;
+  if (a === 'close') { titStop(); titId = null; titInfo(); return; }
+  if (a === 'run') { titRun(); return; }
+  if (a === 'write') { titWrite(); return; }
+  titStop();
+  pushUndo('titr');
+  if (a === 'reset') { f.titr.vb = 0; f.titr.endV = null; titApply(f); touch(); titInfo(); return; }
+  titAdd(a === 'drop' ? 0.05 : +a);
+}));
+$('#titbar').addEventListener('pointerdown', e => e.stopPropagation());
+
+// ---------------------------------------------------------------- pH graph object { type:'graph', x1..y2, title, xlab, ylab, xmax, pts, eqs, cur }
+function drawGraph(c, o) {
+  const b = boxOf(o);
+  if (b.w < 4 || b.h < 4) return;
+  const fs = Math.max(4, Math.min(b.w, b.h) * 0.055);
+  const L = b.x + fs * 3.2, R = b.x + b.w - fs * 0.8, T = b.y + fs * 2.2, B = b.y + b.h - fs * 2.8;
+  const xm = o.xmax || 50, X = v => L + (R - L) * v / xm, Y = p => B - (B - T) * clamp(p, 0, 14) / 14;
+  c.fillStyle = 'rgba(255,255,255,0.85)'; c.fillRect(b.x, b.y, b.w, b.h);
+  c.font = `${fs}px ${FONT}`; c.fillStyle = o.color; c.strokeStyle = o.color;
+  c.lineWidth = Math.max(0.5, fs * 0.08);
+  // grid + ticks
+  c.save(); c.globalAlpha = 0.18;
+  for (let p = 0; p <= 14; p += 2) { c.beginPath(); c.moveTo(L, Y(p)); c.lineTo(R, Y(p)); c.stroke(); }
+  const step = xm <= 20 ? 2 : xm <= 60 ? 5 : 10;
+  for (let v = 0; v <= xm + 1e-9; v += step) { c.beginPath(); c.moveTo(X(v), T); c.lineTo(X(v), B); c.stroke(); }
+  c.restore();
+  c.lineWidth = Math.max(0.8, fs * 0.12);
+  c.beginPath(); c.moveTo(L, T); c.lineTo(L, B); c.lineTo(R, B); c.stroke();
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let p = 0; p <= 14; p += 2) c.fillText(String(p), L - fs * 0.4, Y(p));
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let v = 0; v <= xm + 1e-9; v += step) c.fillText(String(v), X(v), B + fs * 0.3);
+  c.fillText(Chem.formatChem(o.xlab || ''), (L + R) / 2, B + fs * 1.5);
+  c.fillText(Chem.formatChem(o.title || ''), (L + R) / 2, b.y + fs * 0.4);
+  c.save(); c.translate(b.x + fs * 0.9, (T + B) / 2); c.rotate(-Math.PI / 2); c.fillText(o.ylab || 'pH', 0, -fs * 0.6); c.restore();
+  // pH 7 line
+  c.save(); c.setLineDash([fs * 0.4, fs * 0.4]); c.globalAlpha = 0.35; c.beginPath(); c.moveTo(L, Y(7)); c.lineTo(R, Y(7)); c.stroke(); c.restore();
+  // end points
+  for (const e of o.eqs || []) {
+    c.save(); c.strokeStyle = '#e03131'; c.fillStyle = '#e03131'; c.setLineDash([fs * 0.3, fs * 0.3]);
+    c.beginPath(); c.moveTo(X(e.v), B); c.lineTo(X(e.v), Y(e.pH)); c.lineTo(L, Y(e.pH)); c.stroke();
+    c.setLineDash([]); c.textAlign = 'left'; c.textBaseline = 'bottom';
+    c.fillText(e.v.toFixed(1) + ' mL, pH ' + e.pH.toFixed(1), X(e.v) + fs * 0.4, Y(e.pH) - fs * 0.2);
+    c.restore();
+  }
+  // the curve so far
+  const P = o.pts || [];
+  if (P.length > 1) {
+    c.save(); c.strokeStyle = '#1971c2'; c.lineWidth = Math.max(1, fs * 0.18);
+    c.beginPath(); P.forEach(([v, p], i) => (i ? c.lineTo(X(v), Y(p)) : c.moveTo(X(v), Y(p)))); c.stroke(); c.restore();
+  }
+  if (o.cur) { c.fillStyle = '#1971c2'; c.beginPath(); c.arc(X(o.cur[0]), Y(o.cur[1]), fs * 0.3, 0, Math.PI * 2); c.fill(); }
+  c.strokeStyle = o.color; c.lineWidth = Math.max(0.5, fs * 0.06); c.strokeRect(b.x, b.y, b.w, b.h);
+}
+
 function molMenu(cx, cy, wx, wy) {
   const ch = chemHitAt(wx, wy);
   if (ch) {
@@ -1529,7 +1995,7 @@ function molMenu(cx, cy, wx, wy) {
     if (hit && hit.type === 'text') items.push(...textItems(hit), { label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
     const sx = mouse.sx, sy = mouse.sy;
     items.push({ label: 'New molecule here…', fn: () => askFormula(sx, sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy)) },
-      { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Zoom to fit', fn: fitView });
+      { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Chemistry calculator…', fn: () => openCalc() }, { label: 'Zoom to fit', fn: fitView });
   }
   showMenu(cx, cy, items);
 }
@@ -1607,6 +2073,7 @@ function openCanvasMenu(cx, cy) {
   items.push(
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
+    { label: 'Chemistry calculator…', fn: () => openCalc() },
     { label: 'Zoom to fit', fn: fitView });
   showMenu(cx, cy, items);
 }
@@ -1811,7 +2278,7 @@ $('#bgBtn').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- pages
 let thumbTimer = 0;
-function touch() { requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); }
+function touch() { requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
 function updateCurrentThumb() { const cv = $('#pages').children[current]?.querySelector('canvas'); if (cv) drawThumb(page(), cv); }
 function drawThumb(p, cv) {
   const c = cv.getContext('2d'), w = cv.width, h = cv.height;

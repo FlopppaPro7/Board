@@ -160,7 +160,7 @@ function drawStamp(c, o) {
     c.save(); c.clip();
     c.fillStyle = o.liquid || '#4dabf7';
     c.globalAlpha = o.fill === 'light' ? 0.35 : 0.85;
-    c.fillRect(-w / 2, -h / 2 + h * (S.liquidTop || 0) / 100, w, h);
+    c.fillRect(-w / 2, -h / 2 + h * (o.level != null ? o.level : S.liquidTop || 0) / 100, w, h);
     c.globalAlpha = 1;
     if (o.solid) {   // precipitate / undissolved solid sitting on the bottom
       const top = h / 2 - h * 0.13;
@@ -177,6 +177,11 @@ function drawStamp(c, o) {
       }
     }
     c.restore();
+  }
+  if (o.drip) {   // a drop falling from a burette tip
+    c.fillStyle = o.liquid || '#4dabf7'; c.globalAlpha = 0.9;
+    c.beginPath(); c.ellipse(0, h / 2 + h * 0.035, Math.max(1.5, w * 0.09), Math.max(2, h * 0.016), 0, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = 1;
   }
   if (S.fx) S.fx(c, path);
   c.strokeStyle = o.color; c.lineWidth = o.size; c.lineCap = 'round'; c.lineJoin = 'round';

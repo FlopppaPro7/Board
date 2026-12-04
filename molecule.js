@@ -811,7 +811,7 @@ function bounds(o) {
 function splitEquation(text) {
   const t = String(text).replace(/<=>|⇌/g, ' ⇌ ').replace(/<->|↔/g, ' ↔ ').replace(/->|→|⟶/g, ' → ').replace(/\s=\s/g, ' → ');
   const out = [];
-  const re = /\s*([→⇌↔])\s*|\s*\+\s*(?=[A-Z0-9(\[a-z])|\s+\+\s+/g;
+  const re = /\s*([→⇌↔])\s*|(?<!\^\d*)\s*\+\s*(?=[A-Z0-9(\[a-z])|\s+\+\s+/g;   // not the + of a charge: Fe^3+(aq)
   let last = 0, m;
   while ((m = re.exec(t))) {
     // "Na+ + Cl-": a + that is followed by a space and another + is the ion's charge, so it is not matched here

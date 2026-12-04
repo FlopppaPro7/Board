@@ -386,3 +386,39 @@ body.tv #topbar, body.tv #hint { display: none; }
 #molbar { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 150px); width: max-content; }
 #molbar .mbBond, #molbar .mbCharge { display: flex; gap: 5px; }
 body.tv #molbar .btn, body.tv #selbar .btn { height: 46px; min-width: 46px; font-size: 1.05em; }
+
+/* ---------- chemistry calculator & titration ---------- */
+.btn.wide, .btn.small.wide { width: 100%; }
+#calcPop { right: 12px; top: 60px; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100% - 80px); overflow-y: auto; gap: 8px; touch-action: pan-y; }
+#calcHead { display: flex; align-items: center; justify-content: space-between; cursor: move; touch-action: none; }
+#calcHead b { font-size: 1.05em; }
+#calcBody { display: flex; flex-direction: column; gap: 6px; }
+#calcBody .crow { display: flex; gap: 5px; align-items: center; }
+#calcBody .crow > span { min-width: 74px; color: var(--muted); }
+#calcBody .crow > span.f { color: var(--text); font-weight: 600; min-width: 74px; }
+#calcBody input, #calcBody select {
+  height: var(--btn); min-width: 0; flex: 1; padding: 0 8px; font: inherit; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--ui);
+  user-select: text; -webkit-user-select: text;
+}
+#calcBody input.num { flex: 0 0 82px; width: 82px; }
+#calcBody .unit { color: var(--muted); flex: 0 0 auto; min-width: 0; }
+#calcBody .note { color: var(--muted); font-size: 0.9em; }
+#calcOut { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 3px; user-select: text; -webkit-user-select: text; }
+#calcOut .big { font-size: 1.35em; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+#calcOut .chip { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.2); display: inline-block; }
+#calcOut .err { color: var(--danger); }
+#calcOut .line { line-height: 1.35; }
+#calcPop[hidden], #titbar[hidden] { display: none; }
+#calcTabs .btn.on, [data-kmode].on, [data-ckind].on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+#titbar {
+  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; padding: 6px;
+  max-width: calc(100% - 24px); width: max-content;
+  background: var(--ui); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+}
+#titInfo { padding: 0 6px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+#titInfo .chip { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.25); display: inline-block; }
+body.tv #calcPop { width: 460px; font-size: 16px; --btn: 44px; }
+body.tv #titbar .btn { height: 46px; min-width: 46px; font-size: 1.05em; }
+body.tv #titbar { bottom: 16px; font-size: 16px; }
