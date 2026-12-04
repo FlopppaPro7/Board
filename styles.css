@@ -411,7 +411,7 @@ body.tv #molbar .btn, body.tv #selbar .btn { height: 46px; min-width: 46px; font
 #calcOut .err { color: var(--danger); }
 #calcOut .line { line-height: 1.35; }
 #calcPop[hidden], #titbar[hidden] { display: none; }
-#calcTabs .btn.on, [data-kmode].on, [data-ckind].on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+#calcTabs .btn.on, #calcTabs2 .btn.on, [data-kmode].on, [data-ckind].on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 #titbar {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5;
   display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; padding: 6px;
@@ -453,7 +453,41 @@ body.tv #physbar .btn, body.tv #physbar select { height: 46px; min-width: 46px; 
 body.tv #physbar { bottom: 16px; font-size: 16px; }
 
 /* ---------- add-ons ---------- */
-body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"] { display: none !important; }
+body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"], body:not(.addon-chemplus) [data-addon="chemplus"] { display: none !important; }
+/* Chem+ */
+.cpTabs { align-items: center; }
+.cpTag { font-size: 0.72em; font-weight: 700; color: #7048e8; background: #f3f0ff; border: 1px solid #d0bfff; border-radius: 5px; padding: 1px 5px; }
+#calcBody select.cpPick { flex: none; width: 100%; font-weight: 600; }
+#calcBody select.u { flex: 0 0 auto; width: auto; padding: 0 4px; }
+#calcBody input.eq { font-family: "Cambria Math", Cambria, Georgia, serif; }
+#calcBody .seg { justify-content: flex-end; }
+#atomPop { right: 12px; top: 60px; width: 460px; max-width: calc(100vw - 24px); max-height: calc(100% - 80px); overflow-y: auto; gap: 8px; touch-action: pan-y; z-index: 25; }
+#atomPop[hidden] { display: none; }
+#atomHead { display: flex; align-items: center; gap: 8px; cursor: move; touch-action: none; }
+#atomHead b { font-size: 1.05em; }
+#atomHead .btn { margin-left: auto; }
+#atomBody { display: flex; flex-direction: column; gap: 6px; }
+#atomBody .crow { display: flex; gap: 5px; align-items: center; }
+#atomBody input, #atomBody select {
+  height: var(--btn); min-width: 0; flex: 1; padding: 0 8px; font: inherit; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--ui); user-select: text; -webkit-user-select: text;
+}
+#atomBody input.atomEq { font-family: "Cambria Math", Cambria, Georgia, serif; }
+#atomBody select.atomSpeed { flex: 0 0 auto; width: auto; }
+.atomEqLine { font: 600 1.2em/1.3 "Cambria Math", Cambria, Georgia, serif; text-align: center; min-height: 1.3em; }
+.atomCanvas { width: 100%; height: 250px; border: 1px solid var(--line); border-radius: 8px; display: block; touch-action: pan-y; }
+.atomPhase { text-align: center; font-weight: 600; color: var(--accent); min-height: 1.3em; }
+.atomCtl { flex-wrap: wrap; justify-content: center; }
+.atomSteps { display: flex; flex-direction: column; gap: 2px; user-select: text; -webkit-user-select: text; border-top: 1px solid var(--line); padding-top: 6px; }
+.atomSteps:empty { display: none; }
+.atomStepHead { font-weight: 700; margin-top: 4px; color: var(--muted); }
+.atomStepHead.on { color: var(--accent); }
+.atomSteps .line { line-height: 1.35; padding-left: 8px; }
+#atomBody .err { color: var(--danger); }
+#atomBody .err:empty { display: none; }
+#atomBody .note { color: var(--muted); font-size: 0.88em; }
+body.tv #atomPop { width: 540px; font-size: 16px; --btn: 44px; }
+body.tv .atomCanvas { height: 300px; }
 svg.inl { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
 #addonPop { width: 300px; z-index: 30; }
 #addonList { display: flex; flex-direction: column; gap: 8px; }

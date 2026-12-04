@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -58,10 +58,12 @@ const ADDONS = [
     icon: '<path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/>' },
   { id: 'phys', name: 'Physics', desc: 'Press Play and your drawing falls, rolls, bounces and swings',
     icon: '<path d="M4 3h16 M12 3l4.2 11"/><circle cx="17" cy="16.6" r="3"/>' },
+  { id: 'chemplus', name: 'Chem+', desc: 'High school to university chemistry: watch the atoms move in a reaction; gases (atm, kPa…), energy, equilibrium, rates and electrochemistry',
+    icon: '<circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)"/>' },
   { id: 'ink', name: 'Handwriting to text', desc: 'Turn written formulas and words into text, and train it on your writing',
     icon: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 20h6"/>' },
 ];
-const addons = Object.assign({ chem: false, phys: false, ink: false }, prefs.addons && typeof prefs.addons === 'object' ? prefs.addons : {});
+const addons = Object.assign({ chem: false, chemplus: false, phys: false, ink: false }, prefs.addons && typeof prefs.addons === 'object' ? prefs.addons : {});
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
@@ -1460,6 +1462,11 @@ function textItems(o) {
     items.push({ label: 'Net ionic equation', fn: () => netIonicText(o) });
     items.push({ label: 'Amounts (moles, limiting reagent)…', fn: () => openCalc('amounts', { eq: o.text, src: o }) });
     if (/<=>|⇌/.test(o.text)) items.push({ label: 'Equilibrium constant K…', fn: () => openCalc('k', { eq: o.text, src: o }) });
+    if (addons.chemplus) {
+      items.push({ label: 'Watch the atoms move…', fn: () => openAtoms(o.text, o) });
+      items.push({ label: 'Energy: ΔH, ΔS, ΔG, K…', fn: () => openCalc('energy', { src: o, cp: 'reaction', cpVals: { eq: o.text } }) });
+      if (/<=>|⇌/.test(o.text)) items.push({ label: 'What shifts it (Le Chatelier)…', fn: () => openCalc('energy', { src: o, cp: 'lechat', cpVals: { eq: o.text } }) });
+    }
   }
   const st = addons.chem && statesFor(o);
   if (st) items.push({ label: 'Add states (s) (l) (g) (aq)', fn: () => { pushUndo(); o.text = st.text; o.chem = true; touch(); toast('States: ' + Chem.formatChem(st.text), 4000); } });
@@ -1742,6 +1749,8 @@ const N = v => Calc.num(v);
 function openCalc(tab, opts = {}) {
   hideMenus();
   if (tab) calcTab = tab;
+  if (CP_TABS.includes(calcTab) && !addons.chemplus) calcTab = 'amounts';
+  if (opts.cp) { const st = cpState(calcTab); st.calc = opts.cp; Object.assign(st.vals, opts.cpVals || {}); }
   calcSrc = opts.src || null;
   if (opts.eq !== undefined) { if (calcTab === 'k') CS.keq = opts.eq; else { CS.eq = opts.eq; CS.given = {}; } }
   if (opts.tit) Object.assign(CS.tit, opts.tit);
@@ -1750,15 +1759,16 @@ function openCalc(tab, opts = {}) {
 }
 function closeCalc() { calcPop.hidden = true; }
 function calcRender() {
-  $$('#calcTabs [data-ctab]').forEach(b => b.classList.toggle('on', b.dataset.ctab === calcTab));
+  $$('#calcTabs [data-ctab], #calcTabs2 [data-ctab]').forEach(b => b.classList.toggle('on', b.dataset.ctab === calcTab));
   calcBody.innerHTML = '';
-  ({ amounts: renderAmounts, ph: renderPH, k: renderK, titration: renderTit, quick: renderQuick })[calcTab]();
+  if (CP_TABS.includes(calcTab)) renderCP(calcTab);
+  else ({ amounts: renderAmounts, ph: renderPH, k: renderK, titration: renderTit, quick: renderQuick })[calcTab]();
   calcRun();
 }
 /** recalculate and show the working */
 function calcRun() {
   let r;
-  try { r = ({ amounts: runAmounts, ph: runPH, k: runK, titration: runTit, quick: runQuick })[calcTab](); }
+  try { r = CP_TABS.includes(calcTab) ? runCP(calcTab) : ({ amounts: runAmounts, ph: runPH, k: runK, titration: runTit, quick: runQuick })[calcTab](); }
   catch (e) { r = { err: e && e.message ? (e.chem || !/^Can't read/.test(e.message) ? e.message : 'Could not read a formula') : 'Could not work it out' }; }
   calcOut.innerHTML = '';
   calcLines = [];
@@ -1769,7 +1779,7 @@ function calcRun() {
   calcLines = (r.head ? [r.head] : []).concat(r.steps || []);
   $('#calcWrite').disabled = !calcLines.length;
 }
-$$('#calcTabs [data-ctab]').forEach(b => b.addEventListener('click', () => { calcTab = b.dataset.ctab; calcRender(); }));
+$$('#calcTabs [data-ctab], #calcTabs2 [data-ctab]').forEach(b => b.addEventListener('click', () => { calcTab = b.dataset.ctab; calcRender(); }));
 $('#calcClose').addEventListener('click', closeCalc);
 $('#calcWrite').addEventListener('click', () => { if (calcLines.length) writeLines(calcLines, calcSrc); });
 $$('.calcOpen').forEach(b => b.addEventListener('click', () => { if (tvMode) autoCloseCube(); openCalc(b.dataset.calc); }));
@@ -1783,6 +1793,32 @@ $('#calcHead').addEventListener('pointerdown', e => {
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 });
+// ---- Chem+ atom viewer (atoms.js)
+const atomPop = $('#atomPop');
+let atomView = null, atomSrc = null;
+function openAtoms(eq, src) {
+  hideMenus();
+  if (!addons.chemplus) return;
+  if (tvMode) autoCloseCube();
+  atomSrc = src || null;
+  atomPop.hidden = false;
+  if (!atomView) atomView = window.BoardAtoms.mount($('#atomBody'), { onWrite: lines => writeLines(lines, atomSrc && page().objects.includes(atomSrc) ? atomSrc : null) });
+  const text = eq || (atomView.plan ? null : window.BoardAtoms.EXAMPLES[0][0]);
+  if (text) atomView.load(text);
+  else atomView.render();
+}
+$('#atomClose').addEventListener('click', () => { atomPop.hidden = true; });
+atomPop.addEventListener('pointerdown', e => e.stopPropagation());
+atomPop.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
+$('#atomHead').addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  const r = atomPop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const mv = ev => { atomPop.style.left = clamp(ev.clientX - dx, 0, innerWidth - 80) + 'px'; atomPop.style.top = clamp(ev.clientY - dy, 0, innerHeight - 40) + 'px'; atomPop.style.right = 'auto'; };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+});
+$$('.atomOpen').forEach(b => b.addEventListener('click', () => openAtoms()));
+
 /** move a w×h box down until it sits on empty board (skip: objects it may cover) */
 function freeSpot(x, y, w, h, skip) {
   const boxes = page().objects.filter(o => !(skip || []).includes(o)).map(o => boundsOf([o])).filter(Boolean);
@@ -1817,6 +1853,55 @@ function writeLines(lines, near) {
   if (tool !== 'select') setTool('select');
   setSelection([t.id]);
   toast('Written on the board');
+}
+
+// ---- Chem+ calculators (chemplus.js): gases, energy, rates, electrochemistry
+const CP = window.BoardChemPlus, CP_TABS = ['gases', 'energy', 'rates', 'electro'];
+CS.cp = {};
+function cpState(tab) {
+  if (!CS.cp[tab]) CS.cp[tab] = { calc: Object.keys(CP.TABS[tab].calcs)[0], vals: {}, units: {} };
+  const st = CS.cp[tab], c = CP.TABS[tab].calcs[st.calc];
+  for (const [id, , dim, def] of c.fields) if ((dim === 'eq' || dim === 'text' || dim === 'select') && st.vals[id] === undefined) st.vals[id] = def;
+  return st;
+}
+function renderCP(tab) {
+  const st = cpState(tab), T = CP.TABS[tab], c = T.calcs[st.calc];
+  const pick = el('select', { cls: 'cpPick', title: 'What to work out', on: { change: () => { st.calc = pick.value; calcRender(); } } },
+    ...Object.entries(T.calcs).map(([id, x]) => el('option', { value: id, textContent: x.name, selected: id === st.calc })));
+  pick.addEventListener('keydown', e => e.stopPropagation());
+  calcBody.append(pick);
+  if (c.hint) calcBody.append(note(c.hint));
+  else if (!c.fill) calcBody.append(note('Fill in all but one box: the empty one is worked out.'));
+  for (const [id, label, dim, def, opts, names] of c.fields) {
+    let box;
+    if (dim === 'select') {
+      box = el('select', { on: { change: () => { st.vals[id] = box.value; if (id === 'dim') { delete st.units.x; calcRender(); } else calcRun(); } } },
+        ...opts.map(o => el('option', { value: o, textContent: names ? names[o] : o, selected: String(st.vals[id]) === String(o) })));
+      box.addEventListener('keydown', e => e.stopPropagation());
+      calcBody.append(crow(clab(label), box));
+      continue;
+    }
+    if (dim === 'eq' || dim === 'text') { calcBody.append(crow(clab(label), cin(() => st.vals[id], v => { st.vals[id] = v; }, def, dim === 'eq' ? 'eq' : ''))); continue; }
+    const ud = dim === 'dyn' ? (st.vals.dim || 'P') : dim;
+    const kids = [clab(label), cin(() => st.vals[id], v => { st.vals[id] = v; }, '', 'num')];
+    if (CP.UNITS[ud]) {
+      const list = Object.keys(CP.UNITS[ud]), cur = st.units[id] || (dim === 'dyn' ? list[0] : def);
+      st.units[id] = cur;
+      const us = el('select', { cls: 'u', title: 'Unit', on: { change: () => { st.units[id] = us.value; calcRun(); } } }, ...list.map(u => el('option', { value: u, textContent: u, selected: u === cur })));
+      us.addEventListener('keydown', e => e.stopPropagation());
+      kids.push(us);
+    } else if (dim) kids.push(unit(dim));
+    calcBody.append(crow(...kids));
+  }
+  calcBody.append(el('div', { cls: 'seg' }, el('button', { cls: 'btn small', textContent: 'Clear', title: 'Empty the boxes', on: { click: () => { CS.cp[tab] = { calc: st.calc, vals: {}, units: {} }; calcRender(); } } })));
+}
+function runCP(tab) {
+  const st = cpState(tab), c = CP.TABS[tab].calcs[st.calc];
+  const typed = c.fields.some(([id, , dim]) => dim !== 'select' && dim !== 'eq' && dim !== 'text' && String(st.vals[id] || '').trim());
+  const hasText = c.fields.some(([, , dim]) => dim === 'eq' || dim === 'text');
+  if (!typed && !hasText && !c.fields.every(f => f[2] === 'select')) return null;
+  const r = CP.run(tab, st.calc, st.vals, st.units);
+  return { big: r.big, steps: r.steps, head: c.name.replace(/\s{2,}/g, ' · ') };
 }
 
 // ---- amounts (stoichiometry)
@@ -2165,7 +2250,8 @@ function molMenu(cx, cy, wx, wy) {
     if (hit && hit.type === 'text') items.push(...textItems(hit), { label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
     const sx = mouse.sx, sy = mouse.sy;
     items.push({ label: 'New molecule here…', fn: () => askFormula(sx, sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy)) },
-      { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Chemistry calculator…', fn: () => openCalc() }, { label: 'Zoom to fit', fn: fitView });
+      { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard }, { label: 'Chemistry calculator…', fn: () => openCalc() },
+      ...(addons.chemplus ? [{ label: 'Watch atoms react…', fn: () => openAtoms() }] : []), { label: 'Zoom to fit', fn: fitView });
   }
   showMenu(cx, cy, items);
 }
@@ -2245,6 +2331,7 @@ function openCanvasMenu(cx, cy) {
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
     ...(addons.chem ? [{ label: 'Chemistry calculator…', fn: () => openCalc() }] : []),
+    ...(addons.chemplus ? [{ label: 'Chem+ calculator…', fn: () => openCalc(CP_TABS.includes(calcTab) ? calcTab : 'gases') }, { label: 'Watch atoms react…', fn: () => openAtoms() }] : []),
     ...(addons.ink ? [{ label: 'Train my handwriting…', fn: openTraining }] : []),
     ...(addons.phys ? [{ label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) }] : []),
     { label: 'Zoom to fit', fn: fitView },
@@ -3902,6 +3989,12 @@ function buildAddonRows() {
 }
 function setAddon(id, on) {
   addons[id] = !!on;
+  if (id === 'chemplus' && on) addons.chem = true;   // Chem+ builds on Chemistry
+  if (id === 'chem' && !on) addons.chemplus = false;
+  if (!addons.chemplus) {
+    $('#atomPop').hidden = true;
+    if (CP_TABS.includes(calcTab)) { calcTab = 'amounts'; if (!$('#calcPop').hidden) calcRender(); }
+  }
   if (!on) {
     if (id === 'chem') {
       if (ADDON_TOOLS[tool] === 'chem') setTool('select');
@@ -3915,7 +4008,7 @@ function setAddon(id, on) {
   if (tvMode) placeCube();
   savePrefs();
   const a = ADDONS.find(x => x.id === id);
-  toast(a.name + (on ? ' is on' + (id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : ': hold your writing → To text') : ' is off'), 3500);
+  toast(a.name + (on ? ' is on' + (id === 'chemplus' ? ': new calculator tabs, and hold an equation → Watch the atoms move' : id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : ': hold your writing → To text') : ' is off'), 3500);
 }
 function openAddons() {
   hideMenus();
