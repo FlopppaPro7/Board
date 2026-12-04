@@ -451,3 +451,25 @@ body.physOn #zoomBox { bottom: 64px; }
 body.tv #physPop { width: 400px; font-size: 16px; --btn: 44px; }
 body.tv #physbar .btn, body.tv #physbar select { height: 46px; min-width: 46px; font-size: 1.05em; }
 body.tv #physbar { bottom: 16px; font-size: 16px; }
+
+/* ---------- add-ons ---------- */
+body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"] { display: none !important; }
+svg.inl { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
+#addonPop { width: 300px; z-index: 30; }
+#addonList { display: flex; flex-direction: column; gap: 8px; }
+.addonHead { display: flex; flex-direction: column; gap: 2px; }
+.addonHead .tiny, .addonNote { color: var(--muted); font-size: 0.88em; }
+.addonRow { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--ui); }
+.addonRow.on { border-color: var(--accent); background: var(--accent-bg); }
+.addonRow .ico { width: 34px; height: 34px; border-radius: 8px; background: var(--ui2); display: grid; place-items: center; color: var(--text); }
+.addonRow.on .ico { background: #fff; color: var(--accent); }
+.addonRow .ico svg { width: 22px; height: 22px; }
+.addonRow b { display: block; }
+.addonRow .desc { color: var(--muted); font-size: 0.88em; line-height: 1.25; }
+.switch { position: relative; width: 44px; height: 26px; border-radius: 13px; border: 0; background: #ced4da; cursor: pointer; padding: 0; flex: none; transition: background 0.15s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: left 0.15s; }
+.switch.on { background: var(--accent); }
+.switch.on::after { left: 21px; }
+#cube .switch { height: 26px; }
+#cubeTabs { flex-wrap: nowrap; }
+#cubeTabs .btn:not(.icon) { flex: 1 1 auto; min-width: 0; padding: 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
