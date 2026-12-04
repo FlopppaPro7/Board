@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -35,6 +35,12 @@ const BOXY = new Set(['rect', 'ellipse', 'stamp']);   // objects stored as a box
 const INK_KEY = 'board_ink_v1';
 try { Ink.setSamples(JSON.parse(localStorage.getItem(INK_KEY) || '{}')); } catch { /* ignore */ }
 const saveInk = () => { try { localStorage.setItem(INK_KEY, JSON.stringify(Ink.samples())); } catch { /* full: keep going */ } };
+// the training page (train.html) in another tab teaches the reader and the neural network: pick up what it learned
+const openTraining = () => window.open('train.html', '_blank');
+window.addEventListener('storage', e => {
+  if (e.key === INK_KEY) { try { Ink.setSamples(JSON.parse(e.newValue || '{}')); } catch { /* ignore */ } }
+  else if (window.BoardInkNet && (e.key === window.BoardInkNet.KEY || e.key === null)) window.BoardInkNet.load();
+});
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('board_prefs') || '{}') || {}; } catch { return {}; } })();
 let paletteName = PALETTES[prefs.palette] || prefs.palette === MY_COLORS ? prefs.palette : 'Default';
 let customColors = Array.isArray(prefs.custom) ? prefs.custom.filter(c => /^#[0-9a-f]{6}$/i.test(c)) : [];
@@ -1449,7 +1455,7 @@ function textItems(o) {
   if (o.ink) {
     items.push({ label: 'Fix the reading (it learns)', fn: () => { if (tool !== 'select') setTool('select'); setSelection([o.id]); startTextEdit(o, false); } });
     if (o.text === o.ink.read) for (const alt of o.ink.alts || []) items.push({ label: 'Read as ' + Chem.formatChem(alt), fn: () => { pushUndo(); const n = learnFromText(o, alt); o.text = alt; touch(); if (n) toast('Learned ' + n + ' of your characters'); } });
-    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) });
+    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) }, { label: 'Train my handwriting…', fn: openTraining });
   }
   return items;
 }
@@ -2216,7 +2222,7 @@ function openCanvasMenu(cx, cy) {
   else if (one && one.type === 'mol') items.push({ label: 'Pick atoms (chem select)', fn: () => enterChem(one, wx, wy) }, { label: 'Write its formula', fn: () => { pushUndo(); formulaTextFor(one); touch(); } }, '-');
   else if (one && one.type === 'text') items.push(...textItems(one), { label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
   const inkSel = selectedObjs().filter(o => o.type === 'stroke');
-  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, '-');
+  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, { label: 'Train my handwriting…', fn: openTraining }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
     { label: 'Bring to front', fn: () => reorderSelection(true) },
@@ -2227,6 +2233,7 @@ function openCanvasMenu(cx, cy) {
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
     { label: 'Chemistry calculator…', fn: () => openCalc() },
+    { label: 'Train my handwriting…', fn: openTraining },
     { label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) },
     { label: 'Zoom to fit', fn: fitView });
   showMenu(cx, cy, items);

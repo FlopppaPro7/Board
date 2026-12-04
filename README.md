@@ -56,6 +56,19 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   - It **learns your handwriting**: if a reading is wrong, hold it → **Fix the reading** (or double-tap it with Select) and
     type it right — the strokes of the characters you changed are kept as examples of how you write them. **Read as …**
     offers the next best readings. Learnt examples stay in this browser.
+  - A **small neural network** (inknet.js) helps read each character. It was trained on over a million random
+    computer-made scribbles (the stroke templates slanted, stretched, wobbled, strokes joined up or lifted, plus real
+    handwriting) and now reads messy writing much better: on a test of 72 messy formulas it read 59 right instead of 40.
+    Short formulas with one capital and a raised charge (`Fe³⁺`, `Mg²⁺`) also read right much more often.
+    To train it again: `node tools/train-inknet.js` (writes inknet-weights.js; `--hold` reports how it reads real samples
+    it has not seen).
+  - **Handwriting training page** (hold the board → **Train my handwriting…**, or open `train.html`): it shows random
+    things to write, like `100A`, `BC`, `H2SO4`, `Fe³⁺`, `NaCl(aq)` or `2H2 + O2 → 2H2O`, and says how it read them.
+    Characters it reads wrongly become examples for the reader straight away, and every character you write is kept
+    as a training sample. **Train on my writing** then trains the network further on your samples, in the browser
+    (a few seconds), checking it still reads every other character. Modes: Mixed, Letters & numbers, Formulas, Ions,
+    States, Equations and **My hardest** (the characters it gets wrong most). An open board picks up what it learned.
+    **Back to the built-in network** and **Forget my handwriting** undo it.
   - Hold the text for **Balance the equation** (`C3H8 + O2 -> CO2 + H2O` → `C3H8 + 5O2 -> 3CO2 + 4H2O`, works with ions too),
     **Add states** (fills in the missing ones: water (l), gases (g), dissolved salts/acids/ions (aq), metals and
     precipitates (s)) and **Back to handwriting**.
