@@ -92,6 +92,17 @@ const GLYPHS = {
   '↓': [[P(20, 0, 20, 100), P(0, 78, 20, 100, 40, 78)]],
   '(': [[A(42, 50, 34, 55, -115, -245)]],
   ')': [[A(0, 50, 34, 55, -65, 65)]],
+  // math
+  '?': [[S(A(30, 24, 28, 24, -160, 90), P(30, 48, 30, 70)), P(30, 90, 31, 100)], [S(A(30, 24, 28, 24, -160, 90), P(30, 48, 30, 70, 30, 100))]],
+  '/': [[P(48, 0, 0, 100)]],
+  '√': [[P(0, 58, 14, 50, 32, 100, 58, 0, 150, 0)], [P(0, 58, 14, 50, 32, 100, 58, 0), P(58, 0, 150, 0)]],
+  '[': [[P(32, 0, 0, 0, 0, 100, 32, 100)]],
+  ']': [[P(0, 0, 32, 0, 32, 100, 0, 100)]],
+  'π': [[P(0, 18, 90, 10), P(28, 14, 22, 100), P(66, 12, 72, 96)], [P(0, 18, 90, 10), S(P(28, 14, 22, 100)), S(P(66, 12, 68, 90, 80, 96))]],
+  '<': [[P(60, 0, 0, 40, 60, 80)]],
+  '>': [[P(0, 0, 60, 40, 0, 80)]],
+  '!': [[P(10, 0, 10, 72), P(10, 92, 10, 100)]],
+  '×': [[P(0, 0, 100, 100), P(100, 0, 0, 100)], [P(100, 0, 0, 100), P(0, 0, 100, 100)]],
 };
 // state symbols written in one go (letters touching or joined up) are matched as one shape
 const beside = (...parts) => {   // [[glyph strokes, x offset, y offset, scale]] -> strokes
@@ -201,7 +212,23 @@ function setSamples(raw) {
   USER = [];
   for (const [ch, list] of Object.entries(userRaw)) for (const strokes of list || []) {
     const c = Array.isArray(strokes) && strokes.length ? shapeOf(strokes) : null;
-    if (c) USER.push({ ch, shape: c, user: true });
+    if (!c) continue;
+    USER.push({ ch, shape: c, user: true });
+    // and copies leaning a little either way, a little wider and narrower: one fix covers more of how it gets written
+    for (const [k, sx] of [[0.18, 1], [-0.18, 1], [0, 0.82], [0, 1.2]]) {
+      const pts = [].concat(...strokes), ys = pts.map(p => p[1]), cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const v = shapeOf(strokes.map(st => st.map(([x, y]) => [x * sx + k * (cy - y), y])));
+      if (v) USER.push({ ch, shape: v, user: true, aug: true });
+    }
+  }
+}
+/** what this writer's characters get read as by mistake (training page and board fixes): char -> [seen, right, {readAs: n}] */
+let BIAS = {};
+function setBias(chars) {
+  BIAS = {};
+  for (const [ch, v] of Object.entries(chars || {})) for (const [as, n] of Object.entries((v && v[2]) || {})) {
+    if (!(n >= 1) || as === ch) continue;
+    (BIAS[as] = BIAS[as] || {})[ch] = n / Math.max(1, v[0]);   // how often a written ch came out as `as`
   }
 }
 const samples = () => userRaw;
@@ -209,7 +236,7 @@ const samples = () => userRaw;
 const NET = window.BoardInkNet;
 let netOn = true, NET_W = 0.3, NET_CAP = 1.5, NET_OTHER = 0.1;
 // shapes that are the same when written: the network need not tell them apart (size and grammar do)
-const NET_SAME = { 0: ['O'], O: ['0'], 1: ['l', 'I'], l: ['1', 'I'], I: ['1', 'l'] };
+const NET_SAME = { 0: ['O'], O: ['0'], 1: ['l', 'I'], l: ['1', 'I'], I: ['1', 'l'], X: ['×'], x: ['×', 'X'], '×': ['X'], '(': ['['], ')': [']'], '[': ['('], ']': [')'] };
 /** turn the network on or off (and, for tuning, set its weight and largest push) */
 function useNet(on, w, cap, other) { netOn = !!on; if (w != null) NET_W = w; if (cap != null) NET_CAP = cap; if (other != null) NET_OTHER = other; return netOn; }
 /** candidates for one character: [{ch, cost}] best first (cost 0 = best) */
@@ -218,11 +245,12 @@ function classify(strokes) {
   if (!c) return [];
   const best = {};
   // quick pass on 16 points, then the full match only for the closest templates
-  const all = BUILT.concat(USER).map(t => ({ t, q: shapeDistance(c, t.shape, true) * (t.user ? 0.85 : t.seed ? 0.95 : 1) })).sort((a, b) => a.q - b.q);
+  const wOf = t => (t.aug ? 0.9 : t.user ? 0.85 : t.seed ? 0.95 : 1);
+  const all = BUILT.concat(USER).map(t => ({ t, q: shapeDistance(c, t.shape, true) * wOf(t) })).sort((a, b) => a.q - b.q);
   const keep = all.slice(0, 36), seenCh = new Set(keep.map(k => k.t.ch));
   for (const k of all.slice(36)) if (!seenCh.has(k.t.ch) && k.q < all[0].q + 3) { keep.push(k); seenCh.add(k.t.ch); }   // one try for every other character
   for (const { t } of keep) {
-    const d = shapeDistance(c, t.shape) * (t.user ? 0.85 : t.seed ? 0.95 : 1);
+    const d = shapeDistance(c, t.shape) * wOf(t);
     if (!(t.ch in best) || d < best[t.ch]) best[t.ch] = d;
   }
   // the neural network (inknet.js) has its say: characters it finds unlikely are pushed back,
@@ -241,6 +269,12 @@ function classify(strokes) {
     if (ch.length === 1 && CASE_PAIRS.has(ch)) add(ch.toLowerCase(), d);
     if (ch === 'O') add('o', d);
     for (const al of SHAPE_ALIASES[ch] || []) add(al, d + 0.5);
+  }
+  // this writer's look-alikes: when it looks most like `as` and they often mean ch by it, ch moves up
+  if (out.length) {
+    out.sort((a, b) => a.d - b.d);
+    const mixed = BIAS[out[0].ch] || BIAS[out[0].ch.toUpperCase()];
+    if (mixed) for (const o of out) { const f = mixed[o.ch] || mixed[o.ch.toUpperCase()]; if (f) o.d -= Math.min(0.5, 0.15 + f * 0.6) * Math.min(1, (out[0].d + 0.5) / (o.d + 0.5) * 1.5); }
   }
   out.sort((a, b) => a.d - b.d);
   const d0 = out.length ? out[0].d : 0;
@@ -630,7 +664,7 @@ function tokens(text, wholeStates) {
  * learn from a correction: groups = strokes of each written character ([[ [x,y]... ]...] per group),
  * oldChars / newChars one per group. Returns how many samples were added.
  */
-function learn(groups, oldChars, newChars, max = 8, all = false) {
+function learn(groups, oldChars, newChars, max = 12, all = false) {
   if (!groups || groups.length !== newChars.length) return 0;
   let n = 0;
   groups.forEach((strokes, i) => {
@@ -646,5 +680,309 @@ function learn(groups, oldChars, newChars, max = 8, all = false) {
   return n;
 }
 
-window.BoardInk = { recognize, split, learn, tokens, samples, setSamples, classify, useNet, GLYPHS, SEED, _test: { step, finish, START, sizeCost } };
+// ------------------------------------------------------------ math (recognizeMath): fractions, powers, roots, units
+const MATH_ONE = new Set('0123456789+-=()[]?/√π<>!'.split(''));
+const UNIT_WORDS = new Set(('m cm mm km nm um in ft yd mi g kg mg lb oz s ms min h hr day yr K mol mmol A mA L mL ml dL M mM Pa kPa MPa bar atm mmHg torr psi ' +
+  '°C °F J kJ cal kcal eV N kN W kW C V mV Hz rad sin cos tan log ln exp sqrt abs pi in to pH pOH Ka Kb Kw Kc Kp Ksp Ea mph').split(' '));
+const isLetter = c => c.length === 1 && /[A-Za-zπ°]/.test(c);
+function closedLoop(pts, b) {   // a small ring: ends meet
+  if (!pts || pts.length < 5) return false;
+  const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+  return Math.hypot(x1 - x0, y1 - y0) < Math.max(b.w, b.h) * 0.45;
+}
+/**
+ * strokes: [{ pts | segs, ref }] -> [{ text, box, capH, top, groups: [[ref...]], chars }] one per written line,
+ * with text such as "5cm×(1m)/(100cm)=" or "x^(2)+2x" (BoardMath reads it)
+ */
+function recognizeMath(strokes) {
+  const items = strokes.map(s => ({ s, segs: s.segs || (s.pts ? [s.pts] : []) })).filter(i => i.segs.some(g => g.length))
+    .map(i => ({ ...i, box: boxOfPts([].concat(...i.segs)) }));
+  if (!items.length) return [];
+  const H = charHeight(items);
+  const top = structure(items, H);   // fractions and roots become one tall item each
+  return mathLines(top, H).map(lineItems => readMathLine(lineItems, H)).filter(Boolean);
+}
+/** lines of math: rows of writing that overlap up and down (powers sit half above the line) */
+function mathLines(items, H) {
+  const core = i => (i.comp === 'frac' ? [i.box.cy - H * 0.4, i.box.cy + H * 0.4] : [Math.min(i.box.y0, i.box.cy - H * 0.15), Math.max(i.box.y1, i.box.cy + H * 0.15)]);
+  const rows = [];
+  for (const it of [...items].sort((a, b) => core(a)[0] - core(b)[0])) {
+    const [a0, a1] = core(it);
+    const row = rows.find(r => Math.min(r.y1, a1) - Math.max(r.y0, a0) > Math.min(H * 0.12, (a1 - a0) * 0.3));
+    if (row) { row.items.push(it); row.y0 = Math.min(row.y0, a0); row.y1 = Math.max(row.y1, a1); }
+    else rows.push({ items: [it], y0: a0, y1: a1 });
+  }
+  // rows that came to overlap after growing join up
+  for (let k = rows.length - 1; k > 0; k--) {
+    const r = rows[k], p = rows.find((q, j) => j < k && Math.min(q.y1, r.y1) - Math.max(q.y0, r.y0) > H * 0.25);
+    if (p) { p.items.push(...r.items); p.y0 = Math.min(p.y0, r.y0); p.y1 = Math.max(p.y1, r.y1); rows.splice(k, 1); }
+  }
+  return rows.sort((a, b) => a.y0 - b.y0).map(r => r.items);
+}
+function charHeight(items) {
+  const hs = items.filter(i => i.box.h > i.box.w * 0.35).map(i => i.box.h);
+  return median(hs.length ? hs : items.map(i => Math.max(i.box.h, i.box.w))) || 1;
+}
+const isFlat = (b, H) => b.h < Math.max(b.w * 0.22, H * 0.12) && b.w > H * 0.35;
+const tiny = (b, H) => b.w < H * 0.22 && b.h < H * 0.22;
+/** find fraction bars and root signs, read what is inside them, and put one item in their place */
+function structure(items, H) {
+  let list = items.slice();
+  // fraction bars, widest first (the main bar of a fraction inside a fraction is the widest)
+  const bars = list.filter(i => isFlat(i.box, H)).sort((a, b) => b.box.w - a.box.w);
+  for (const bar of bars) {
+    if (!list.includes(bar)) continue;
+    const b = bar.box, inSpan = i => i.box.cx > b.x0 - H * 0.1 && i.box.cx < b.x1 + H * 0.1 && i.box.x0 > b.x0 - H * 0.45 && i.box.x1 < b.x1 + H * 0.45;
+    // a stroke through the bar makes it a + (or t, ≠), not a fraction
+    if (list.some(i => i !== bar && i.box.y0 < b.cy - H * 0.08 && i.box.y1 > b.cy + H * 0.08 && i.box.cx > b.x0 && i.box.cx < b.x1)) continue;
+    const vgap = (p, q) => Math.max(0, p.y0 - q.y1, q.y0 - p.y1);
+    const grab = above => {
+      const got = [];
+      for (let changed = true; changed;) {
+        changed = false;
+        for (const i of list) {
+          if (i === bar || got.includes(i) || !inSpan(i)) continue;
+          if (above ? i.box.y1 > b.cy + H * 0.1 : i.box.y0 < b.cy - H * 0.1) continue;
+          const near = Math.min(vgap(i.box, b), ...got.map(g => vgap(i.box, g.box)));
+          if (near < H * 0.7) { got.push(i); changed = true; }
+        }
+      }
+      return got;
+    };
+    const up = grab(true), dn = grab(false);
+    if (!up.length || !dn.length) continue;
+    // ÷ is a dash with a dot above and below; = is two dashes
+    const junk = g => g.every(i => tiny(i.box, H) || isFlat(i.box, H));
+    if (junk(up) || junk(dn)) continue;
+    if ((up.length === 1 && isFlat(up[0].box, H) && Math.abs(up[0].box.w - b.w) < b.w * 0.5) || (dn.length === 1 && isFlat(dn[0].box, H) && Math.abs(dn[0].box.w - b.w) < b.w * 0.5)) continue;
+    const num = readMathSub(up, H), den = readMathSub(dn, H);
+    if (!num || !den) continue;
+    const parts = [bar, ...up, ...dn];
+    const box = parts.reduce((x, i) => union(x, i.box), b);
+    const comp = { comp: 'frac', text: '(' + num.text + ')/(' + den.text + ')', box: { ...box, cy: b.cy }, parts, kids: [num, den], segs: [], s: { ref: null },
+      leaves: shiftLeaves(num.leaves, 1).concat(shiftLeaves(den.leaves, num.text.length + 4)) };
+    list = list.filter(i => !parts.includes(i)).concat([comp]);
+  }
+  // root signs: one stroke, a tick at the lower left and a long flat roof ending at the top right
+  for (const r of list.slice().sort((a, b) => b.box.w - a.box.w)) {
+    if (r.comp || !list.includes(r) || r.box.w < H * 0.8 || r.box.h < H * 0.6 || r.segs.length !== 1) continue;
+    const pts = r.segs[0], b = r.box, end = pts[pts.length - 1], start = pts[0];
+    if (end[1] > b.y0 + b.h * 0.2 || end[0] < b.x1 - b.w * 0.1 || start[0] > b.x0 + b.w * 0.3 || start[1] < b.y0 + b.h * 0.3) continue;
+    const roof = pts.filter(p => p[1] < b.y0 + b.h * 0.2);
+    const roofX = Math.min(...roof.map(p => p[0]));
+    const low = pts.reduce((m, p) => (p[1] > m[1] ? p : m), pts[0]);
+    if (b.x1 - roofX < b.w * 0.45 || low[0] > roofX || low[1] < b.y1 - b.h * 0.15) continue;
+    const inside = list.filter(i => i !== r && i.box.x0 > low[0] - H * 0.1 && i.box.x1 < b.x1 + H * 0.3 && i.box.y0 > b.y0 - H * 0.2 && i.box.y1 < b.y1 + H * 0.3);
+    if (!inside.length) continue;
+    const inner = readMathSub(inside, H);
+    if (!inner) continue;
+    const parts = [r, ...inside];
+    const comp = { comp: 'sqrt', text: '√(' + inner.text + ')', box: parts.reduce((x, i) => union(x, i.box), b), parts, kids: [inner], segs: [], s: { ref: null },
+      leaves: shiftLeaves(inner.leaves, 2).concat([{ pos: 0, ch: '√', refs: [r.s.ref] }]) };
+    list = list.filter(i => !parts.includes(i)).concat([comp]);
+  }
+  return list;
+}
+const shiftLeaves = (l, d) => (l || []).map(x => ({ ...x, pos: x.pos + d }));
+function readMathSub(items, H) {   // a numerator, denominator or what is under a root: one line
+  return readMathLine(structure(items, H), H);
+}
+/** one line of math: characters, raised powers, small lowered subscripts, then the best reading */
+function readMathLine(lineItems, H) {
+  if (!lineItems.length) return null;
+  const plain = lineItems.filter(i => !i.comp), comps = lineItems.filter(i => i.comp);
+  const g0 = splitChars(plain, H);
+  const tallG = g0.filter(g => g.box.h > g.box.w * 0.6).map(g => g.box.h).sort((a, b) => b - a);
+  // the height of a capital or digit (lines of units are mostly small letters, so not the median);
+  // the tallest may be written big, so the next try is a little lower, and the reading that fits better wins
+  const tries = tallG.length ? [tallG[0]] : [H];
+  const alt = tallG[Math.floor(tallG.length * 0.25)];
+  if (alt && alt < tries[0] * 0.85) tries.push(alt);
+  let best = null;
+  for (const ref of tries) { const r = readMathAt(plain, comps, ref); if (r && (!best || r.cost < best.cost)) best = r; }
+  return best;
+}
+function readMathAt(plain, comps, ref) {
+  const groups = splitChars(plain, ref).concat(comps.map(c => ({ items: [c], box: c.box, comp: c })));
+  groups.sort((a, b) => a.box.x0 - b.box.x0);
+  // the base line: the bottom of the ordinary characters; the middle of a capital above it
+  let ordinary = groups.filter(g => !g.comp && g.box.h >= ref * 0.7 && !isFlat(g.box, ref));
+  if (!ordinary.length) ordinary = groups.filter(g => !g.comp && g.box.h >= ref * 0.45 && !isFlat(g.box, ref));
+  const base = ordinary.length ? median(ordinary.map(g => g.box.y1)) : median(groups.map(g => g.box.cy)) + ref / 2;
+  const mid = base - ref / 2;
+  const encode = (g, k, k2) => {
+    const b = g.box;
+    if (g.comp) return { cands: [{ ch: g.comp.text, cost: 0 }], comp: true, leaves: g.comp.leaves || [], pos: 0, box: b };
+    const strokes = [].concat(...g.items.map(i => i.segs));
+    const rel = b.h / ref;
+    let pos = 0;
+    // = - + × sit in the middle of the line: only one high up is in a power
+    const posOp = k > 0 && !tiny(b, ref) && rel < 0.8 && b.cy < base - ref * 0.85 ? 1 : 0;
+    if (k > 0 && !tiny(b, ref) && rel < 0.8 && b.y1 < base - ref * 0.4 && b.y0 < base - ref * 0.85) pos = 1;   // raised: a power
+    else if (k > 0 && !tiny(b, ref) && rel < 0.7 && b.y1 > base + ref * 0.15 && b.y0 > base - ref * 0.6) pos = -1;   // dropped: a subscript
+    let cands;
+    const ring = g.items.length === 1 && rel < 0.4 && b.w < ref * 0.4 && b.cy < base - ref * 0.6 && closedLoop(g.items[0].segs[0], b);
+    if (ring) cands = [{ ch: '°', cost: -0.2 }, { ch: 'o', cost: 0.4 }, { ch: '0', cost: 0.6 }];
+    else if (tiny(b, ref)) cands = b.cy < base - ref * 0.25 ? [{ ch: '·', cost: b.cy < mid - ref * 0.3 ? 1 : 0.2 }, { ch: '.', cost: 0.8 }] : [{ ch: '.', cost: 0 }];
+    else {
+      cands = classify(strokes).map(c => ({ ch: c.ch, cost: c.cost }));
+      const n = g.items.length;
+      // the shape alone: flat marks, slashes, ÷
+      if (n === 1 && isFlat(b, ref)) cands = [{ ch: '-', cost: 0 }];
+      else if (n === 2 && g.items.every(i => isFlat(i.box, ref * 0.6))) cands = [{ ch: '=', cost: 0 }];
+      else if (n === 3 && g.items.filter(i => tiny(i.box, ref)).length === 2 && g.items.some(i => isFlat(i.box, ref * 0.6))) {
+        const dash = g.items.find(i => isFlat(i.box, ref * 0.6)), dots = g.items.filter(i => i !== dash);
+        if (dots.some(d => d.box.cy < dash.box.cy) && dots.some(d => d.box.cy > dash.box.cy)) cands = [{ ch: '÷', cost: 0 }];
+        else cands = [{ ch: '=', cost: 0.3 }];
+      }
+      // a dot over a short upright stroke: i (or j)
+      const dot = n === 2 && g.items.find(i => tiny(i.box, ref)), stem = dot && g.items.find(i => i !== dot);
+      if (dot && stem.box.h > ref * 0.35 && stem.box.h < ref * 0.8 && stem.box.w < stem.box.h * 0.7 && dot.box.y1 < stem.box.y0 + ref * 0.05) cands.unshift({ ch: 'i', cost: -0.3 }, { ch: 'j', cost: 0.3 });
+      else if (n === 1 && b.h > ref * 0.5 && b.w > b.h * 0.4 && b.w < b.h * 0.9 && straight(g.items[0].segs[0], b) && g.items[0].segs[0][0][0] > g.items[0].segs[0][g.items[0].segs[0].length - 1][0] === (g.items[0].segs[0][0][1] < g.items[0].segs[0][g.items[0].segs[0].length - 1][1])) cands.unshift({ ch: '/', cost: -0.2 });
+      cands = cands.filter(c => c.ch.length === 1 && (MATH_ONE.has(c.ch) || isLetter(c.ch) || c.ch === '÷' || c.ch === '·'));
+      // x: a letter, or × between two things
+      const xs = cands.find(c => c.ch === 'x' || c.ch === 'X');
+      if (xs) {
+        const gl = k > 0 ? b.x0 - groups[k - 1].box.x1 : 0, gr = k2 < groups.length - 1 ? groups[k2 + 1].box.x0 - b.x1 : 0;
+        const spaced = gl > ref * 0.2 && gr > ref * 0.2;
+        cands.push({ ch: '×', cost: xs.cost + (spaced && rel < 0.85 ? -0.3 : spaced ? 0 : 0.6) });
+      }
+      // case by size
+      cands = cands.map(c => isLetter(c.ch) && c.ch !== 'π' && c.ch !== '°' ? { ch: c.ch, cost: c.cost + (/[a-z]/.test(c.ch) ? (rel > 0.85 && 'acemnorsuvwxzij'.includes(c.ch) ? 0.5 : 0) : (rel < 0.7 && (CASE_PAIRS.has(c.ch) || c.ch === 'O') ? 0.4 : 0)) } : c);
+      const seen = new Set(); cands = cands.sort((a, c) => a.cost - c.cost).filter(c => !seen.has(c.ch) && seen.add(c.ch)).slice(0, 8);
+      if (!cands.length) cands = [{ ch: '?', cost: 3 }];
+    }
+    // letters and digits stand on the line (unless raised or dropped): one floating above it is likely a piece of something
+    if (pos === 0) { const off = (base - b.y1) / ref - 0.3; if (off > 0) cands = cands.map(c => /[A-Za-z0-9]/.test(c.ch) ? { ch: c.ch, cost: c.cost + off * 3 } : c); }
+    return { cands, pos, posOp, box: b };
+  };
+  const cache = new Map();
+  const slot = (i, n) => {
+    const key = i + ':' + n;
+    if (cache.has(key)) return cache.get(key);
+    let e = null;
+    if (n === 1) e = encode(groups[i], i, i);
+    if (e && i > 0) e.sp = groups[i].box.x0 - groups[i - 1].box.x1 > ref * 0.4;
+    else {
+      const gs = groups.slice(i, i + n);
+      if (!gs.some(g => g.comp)) {
+        const box = gs.reduce((x, g) => union(x, g.box), gs[0].box);
+        let gap = 0; for (let j = 1; j < n; j++) gap = Math.max(gap, gs[j].box.x0 - gs[j - 1].box.x1);
+        if (gap < ref * 0.25 && box.w < ref * 1.3) {
+          e = encode({ items: [].concat(...gs.map(g => g.items)), box }, i, i + n - 1);
+          e.sp = i > 0 && groups[i].box.x0 - groups[i - 1].box.x1 > ref * 0.4;
+          e.cands = e.cands.filter(c => !'.·-'.includes(c.ch));
+          e.merge = Math.max(0, gap) / ref * 1.5 - 0.1 + (n - 2) * 0.2;
+        }
+      }
+    }
+    cache.set(key, e);
+    return e;
+  };
+  const best = decodeMath(groups.length, slot);
+  if (!best) return null;
+  const box = groups.reduce((x, g) => union(x, g.box), groups[0].box);
+  const refsOf = g => g.comp ? allRefs(g.comp) : g.items.map(i => i.s.ref);
+  let j = 0;
+  const gs = best.spans.map(n => { const ids = groups.slice(j, j + n).flatMap(refsOf); j += n; return ids; });
+  // every character read, where it is in the text and which strokes made it (fixes teach the reader)
+  const leaves = best.lv.map(l => (l.refs ? l : { pos: l.pos, ch: l.ch, refs: groups.slice(l.gi, l.gi + l.gn).flatMap(refsOf) }));
+  return { text: best.text, math: true, chars: best.chars, groups: gs, leaves, box, capH: ref, top: box.y0, alts: best.alts, cost: best.cost };
+}
+function straight(pts, b) {   // a stroke that is nearly a straight line
+  if (!pts || pts.length < 2) return false;
+  const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1], L = Math.hypot(x1 - x0, y1 - y0);
+  if (L < Math.hypot(b.w, b.h) * 0.85) return false;
+  return pts.every(([x, y]) => Math.abs((x - x0) * (y1 - y0) - (y - y0) * (x1 - x0)) / L < L * 0.1);
+}
+function allRefs(c) { return c.parts.flatMap(p => (p.comp ? allRefs(p) : [p.s.ref])); }
+/** pick the reading: numbers, names (units first), operators in sensible places, brackets that close */
+const LOOKALIKE = new Set('lIOoSsZzgqBbG'.split(''));
+const M_OP = new Set(['+', '-', '×', '÷', '/', '·', '=', '<', '>']);
+function wordCost(w) {
+  if (!w) return 0;
+  if (w.length === 1) return 'lIOoZz'.includes(w) ? 0.5 : 0;   // a lone l or O is far likelier 1 or 0
+  if (UNIT_WORDS.has(w)) return -0.35;
+  if (LOOKALIKE.has(w[0]) && UNIT_WORDS.has(w.slice(1))) return 0.5;   // lm: 1m
+  if ([...w].every(c => LOOKALIKE.has(c))) return 0.4 * w.length;   // lo, Ol: digits
+  // a known word inside (5kg, PV, nRT): letters side by side are fine, a known word likelier
+  return 0.15 * (w.length - 1);
+}
+function mathStep(b, sl, c) {
+  let t = b.text, cost = b.cost + c.cost, last = b.last, word = b.word, depth = b.depth, pos = b.pos;
+  if (sl.sp && word) { cost += wordCost(word); word = ''; t += ' '; }
+  const isOp = !sl.comp && M_OP.has(c.ch);
+  const want = isOp || c.ch === '°' ? sl.posOp || 0 : sl.pos === -1 && 'gjpqy'.includes(c.ch) ? 0 : sl.pos;   // a tail below the line is not a subscript
+  if (want !== sl.pos && !isOp) cost -= 0.2;
+  if (want !== pos) {
+    if (pos === 1) { t += ')'; cost += wordCost(word); word = ''; if (last === 'open') cost += 2; }
+    if (want === 1) { if (last === 'start' || M_OP.has(last) || last === 'open') cost += 1.2; t += '^('; cost += wordCost(word); word = ''; last = 'open'; }
+    if (want === -1) { if (/[A-Za-z]$/.test(t)) t += '_'; else cost += 0.6; }
+    pos = want;
+  }
+  const ch = c.ch;
+  const kind = sl.comp ? 'val' : /\d/.test(ch) ? 'dig' : isLetter(ch) ? 'let' : ch === '.' ? 'dot' : ch === '(' || ch === '[' ? 'open' : ch === ')' || ch === ']' ? 'close' : ch === '√' ? 'root' : ch === '?' ? 'q' : ch === '!' ? 'bang' : 'op';
+  if (kind !== 'let' && word) { cost += wordCost(word); word = ''; }
+  if (kind === 'op') {
+    if (ch === '=') { if (last === 'start' || last === 'open') cost += 2; }
+    else if (ch === '-') { if (last === '-' ) cost += 1; }
+    else if (last === 'start' || last === 'open' || M_OP.has(last)) cost += 1.5;
+    if (M_OP.has(last) && ch !== '-' ) cost += 1;
+    t += ch; last = ch;
+  } else if (kind === 'dot') { if (last !== 'dig' && last !== 'start' && !M_OP.has(last)) cost += 1; t += '.'; last = 'dot'; }
+  else if (kind === 'q') { if (last !== '=') cost += 2; t += '?'; last = 'q'; }
+  else if (kind === 'open') { depth++; t += '('; last = 'open'; }
+  else if (kind === 'close') { if (depth <= 0) cost += 2; else depth--; if (M_OP.has(last) || last === 'open') cost += 1; t += ')'; last = 'close'; }
+  else if (kind === 'bang') { if (!['dig', 'close', 'let'].includes(last)) cost += 1.5; t += '!'; last = 'bang'; }
+  else if (kind === 'root') { t += '√'; last = 'open'; }
+  else if (kind === 'dig') { if (last === 'q') cost += 1; if (ch === '0' && pos === 0 && /[A-Z]$/.test(t)) cost += 0.3; if (last === 'let' && LOOKALIKE.has(b.text.slice(-1))) cost += 0.4; if (last === 'let' && /\d[xX]$/.test(b.text)) cost += 0.5; t += ch; last = 'dig'; }
+  else if (kind === 'let') {
+    if (last === 'q') cost += 1; if (last === 'dot') cost += 1;
+    if (LOOKALIKE.has(ch) && (last === 'dig' || last === 'dot' || (last === '=' && !b.word))) cost += 0.4;
+    word += ch; t += ch; last = 'let';
+  }
+  else { if (last === 'dig' || last === 'let') cost += 0.2; t += ch; last = 'close'; }   // a fraction or root, read already
+  return { text: t, cost, last, word, depth, pos };
+}
+function decodeMath(count, slot) {
+  const beams = Array.from({ length: count + 1 }, () => []);
+  beams[0] = [{ text: '', cost: 0, chars: [], spans: [], lv: [], last: 'start', word: '', depth: 0, pos: 0 }];
+  const prune = list => {
+    list.sort((a, b) => a.cost - b.cost);
+    const seen = new Set(), out = [];
+    for (const n of list) { const k = n.text + '|' + n.pos + n.word; if (seen.has(k)) continue; seen.add(k); out.push(n); if (out.length >= 80) break; }
+    return out;
+  };
+  for (let i = 0; i < count; i++) {
+    beams[i] = prune(beams[i]);
+    for (const n of [1, 2, 3]) {
+      if (i + n > count) continue;
+      const sl = slot(i, n);
+      if (!sl) continue;
+      for (const b of beams[i]) for (const c of sl.cands) {
+        const nb = mathStep(b, sl, c);
+        nb.cost += sl.merge || 0;
+        nb.chars = b.chars.concat(sl.comp ? ['▢'] : [c.ch]); nb.spans = b.spans.concat(n);
+        nb.lv = b.lv.concat(sl.comp ? shiftLeaves(sl.leaves, nb.text.length - c.ch.length) : [{ pos: nb.text.length - 1, ch: c.ch, gi: i, gn: n }]);
+        beams[i + n].push(nb);
+      }
+    }
+  }
+  const M = typeof window !== 'undefined' && window.BoardMath;
+  const done = prune(beams[count]).slice(0, 40).map(b => {
+    let t = b.text, cost = b.cost + wordCost(b.word);
+    if (b.pos === 1) t += ')';
+    if (b.depth > 0) { cost += 1.5 * b.depth; t += ')'.repeat(b.depth); }
+    if (M_OP.has(b.last) && b.last !== '=') cost += 1.2;
+    // a reading BoardMath understands is far likelier
+    if (M) { try { for (const part of t.split('=').filter(x => x.trim() && !/^\s*\?/.test(x))) M.parse(part.replace(/\?/g, '')); } catch (e) { cost += 1.5; } }
+    return { text: t, cost, chars: b.chars, spans: b.spans, lv: b.lv };
+  }).sort((a, b) => a.cost - b.cost);
+  if (!done.length) return null;
+  const seen = new Set();
+  done[0].alts = done.filter(d => !seen.has(d.text) && seen.add(d.text)).slice(0, 6).map(d => ({ text: d.text, cost: d.cost }));
+  return done[0];
+}
+
+window.BoardInk = { recognize, recognizeMath, split, learn, tokens, samples, setSamples, setBias, classify, useNet, GLYPHS, SEED, _test: { step, finish, START, sizeCost, decodeMath, structure } };
 })();

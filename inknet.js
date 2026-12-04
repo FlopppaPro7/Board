@@ -283,7 +283,75 @@ function predict(strokes) {
   return m;
 }
 
-const api = { features, synth, Net, rng, load, predict, ready: () => !!net, net: () => net, builtIn: () => builtIn, setNet, KEY, F, b64, unb64 };
+// ------------------------------------------------------------ learning the user's handwriting (training page and board fixes)
+const META_KEY = 'board_inknet_meta';
+const unflatP = f => { const o = []; for (let i = 0; i + 1 < f.length; i += 2) o.push([f[i], f[i + 1]]); return o; };
+const SAME = [['0', 'O'], ['1', 'l', 'I'], ['×', 'X']];
+const lookSame = (a, b) => a === b || SAME.some(g => g.includes(a) && g.includes(b));
+const argmax = p => { let b = 0; for (let k = 1; k < p.length; k++) if (p[k] > p[b]) b = k; return b; };
+/**
+ * train the current network further on the user's samples. samples: char -> [strokes as flat 0–100 lists];
+ * opts: { glyphs, seeds (stroke templates, so it does not forget the rest), stats ({chars: char -> [seen, right, {readAs: n}]}),
+ *         rounds, onProgress(fraction, text), yieldEvery }
+ * A few samples go a long way: each is copied slanted, stretched and wobbly; characters often read wrong
+ * (and the ones they are mistaken for) get more practice. Resolves to { net, before, after, restOld, restNew, samples } or null.
+ */
+async function fineTune(samples, opts = {}) {
+  const base = net;
+  if (!base) return null;
+  const n2 = Net.from(base.save());
+  const idx = new Map(n2.classes.map((c, i) => [c, i]));
+  const chars = (opts.stats && opts.stats.chars) || {};
+  const miss = ch => { const v = chars[ch]; return v ? (v[0] - v[1] + 1) / (v[0] + 2) : 0; };
+  const mine = [];
+  for (const [ch, list] of Object.entries(samples || {})) if (idx.has(ch)) for (const f of list) mine.push({ y: idx.get(ch), ch, s: f.map(unflatP) });
+  if (mine.length < (opts.min || 8)) return null;
+  const count = {}; for (const m of mine) count[m.ch] = (count[m.ch] || 0) + 1;
+  const r = rng((Date.now() % 100000) + 7);
+  const glyphs = opts.glyphs || {}, seeds = opts.seeds || {};
+  const single = n2.classes.filter(c => glyphs[c]);
+  const scribble = ch => { const sd = seeds[ch]; const src = sd && r() < 0.4 ? r.pick(sd).map(unflatP) : r.pick(glyphs[ch]); return { x: features(synth(src, r, 0.3 + r() * 1.1)), y: idx.get(ch) }; };
+  const replay = () => scribble(r.pick(single));
+  // the characters they get mixed up with: practise telling them apart
+  const rivals = [];
+  for (const [ch, v] of Object.entries(chars)) for (const [as, k] of Object.entries(v[2] || {})) if (glyphs[as] && idx.has(as) && k >= 1) for (let j = 0; j < Math.min(k, 4); j++) rivals.push(as);
+  const right = (nn, set) => set.filter(m => lookSame(nn.classes[argmax(nn.forward(features(m.s)))], nn.classes[m.y])).length;
+  const before = Math.round(right(n2, mine) / mine.length * 100);
+  const ROUNDS = opts.rounds || 10, yieldEvery = opts.yieldEvery || 12, wait = () => new Promise(res => setTimeout(res, 0));
+  for (let round = 0; round < ROUNDS; round++) {
+    const set = [];
+    for (const m of mine) {
+      // few samples of a character, or one often read wrong: more copies
+      const copies = Math.min(8, Math.max(3, Math.ceil(12 / count[m.ch]))) + Math.round(miss(m.ch) * 4);
+      set.push({ x: features(m.s), y: m.y });
+      for (let k = 0; k < copies; k++) set.push({ x: features(synth(m.s, r, 0.25 + r() * 0.6)), y: m.y });
+    }
+    for (const as of rivals) set.push(scribble(as));
+    const nr = Math.max(300, mine.length * 2);
+    for (let k = 0; k < nr; k++) set.push(replay());
+    for (let i = set.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [set[i], set[j]] = [set[j], set[i]]; }
+    let l = 0, nb = 0;
+    for (let i = 0; i < set.length; i += 16) {
+      l += n2.train(set.slice(i, i + 16), round < ROUNDS * 0.7 ? 0.0006 : 0.0002); nb++;
+      if (nb % yieldEvery === 0) { if (opts.onProgress) opts.onProgress((round + i / set.length) / ROUNDS); await wait(); }
+    }
+    if (opts.onProgress) opts.onProgress((round + 1) / ROUNDS, `round ${round + 1}/${ROUNDS} · ${set.length} examples · loss ${(l / nb).toFixed(3)}`);
+    await wait();
+  }
+  const after = Math.round(right(n2, mine) / mine.length * 100);
+  const others = single.length ? Array.from({ length: 400 }, replay) : [];
+  const rest = nn => others.length ? Math.round(others.filter(o => lookSame(nn.classes[argmax(nn.forward(o.x))], nn.classes[o.y])).length / others.length * 100) : 100;
+  return { net: n2, before, after, restOld: rest(base), restNew: rest(n2), samples: mine.length };
+}
+/** keep a trained network: it is used from now on (and by Board in other tabs) */
+function keep(res) {
+  try { root.localStorage.setItem(KEY, JSON.stringify(res.net.save())); root.localStorage.setItem(META_KEY, JSON.stringify({ samples: res.samples, before: res.before, after: res.after, at: Date.now() })); }
+  catch (e) { return false; }
+  setNet(res.net);
+  return true;
+}
+
+const api = { features, synth, Net, rng, load, predict, ready: () => !!net, net: () => net, builtIn: () => builtIn, setNet, fineTune, keep, lookSame, KEY, META_KEY, F, b64, unb64 };
 root.BoardInkNet = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 load();

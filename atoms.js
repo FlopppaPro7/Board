@@ -8,7 +8,8 @@
  *   3. new bonds glow green as they form
  * with a line of explanation for each step ("H moves from Cl to N: a proton transfer").
  * It shows where the atoms end up, not the true step-by-step mechanism.
- * Exposes window.BoardAtoms = { plan, mount, EXAMPLES, oxStates }.
+ * Also draws atom shell (Bohr) diagrams: shells(el, q), parseAtom(text), drawShells(ctx, obj, font).
+ * Exposes window.BoardAtoms = { plan, mount, EXAMPLES, oxStates, match, shells, parseAtom, drawShells }.
  */
 (() => {
 const Mol = window.BoardMol, Rx = window.BoardReact;
@@ -461,5 +462,83 @@ function mount(root, opts = {}) {
   return { load, lines, get plan() { return P; }, get t() { return t; }, seek(x) { t = Math.max(0, Math.min(PH_T, x)); playing = false; play.textContent = '▶'; render(); }, PH_T, render };
 }
 
-window.BoardAtoms = { plan, mount, EXAMPLES, oxStates, match };
+
+// ------------------------------------------------------------ atom shells (Bohr diagrams)
+// electrons per shell: filled in the usual order (1s 2s 2p 3s 3p 4s 3d …), with the real exceptions;
+// a positive ion loses electrons from its outer shell first, a negative ion gains them as the next element would
+const SUBSHELLS = [[1, 2], [2, 2], [2, 6], [3, 2], [3, 6], [4, 2], [3, 10], [4, 6], [5, 2], [4, 10], [5, 6], [6, 2], [4, 14], [5, 10], [6, 6], [7, 2], [5, 14], [6, 10], [7, 6]];
+const SHELL_EXCEPT = { Cr: [2, 8, 13, 1], Cu: [2, 8, 18, 1], Nb: [2, 8, 18, 12, 1], Mo: [2, 8, 18, 13, 1], Ru: [2, 8, 18, 15, 1], Rh: [2, 8, 18, 16, 1], Pd: [2, 8, 18, 18],
+  Ag: [2, 8, 18, 18, 1], La: [2, 8, 18, 18, 9, 2], Ce: [2, 8, 18, 19, 9, 2], Gd: [2, 8, 18, 25, 9, 2], Pt: [2, 8, 18, 32, 17, 1], Au: [2, 8, 18, 32, 18, 1],
+  Ac: [2, 8, 18, 32, 18, 9, 2], Th: [2, 8, 18, 32, 18, 10, 2], Pa: [2, 8, 18, 32, 20, 9, 2], U: [2, 8, 18, 32, 21, 9, 2], Np: [2, 8, 18, 32, 22, 9, 2], Cm: [2, 8, 18, 32, 25, 9, 2], Lr: [2, 8, 18, 32, 32, 8, 3] };
+const SYMS = () => Object.keys((window.BoardMol && window.BoardMol.EL) || {});
+function fillShells(e) {
+  const sh = [];
+  for (const [n, cap] of SUBSHELLS) { if (e <= 0) break; const k = Math.min(cap, e); sh[n - 1] = (sh[n - 1] || 0) + k; e -= k; }
+  return Array.from(sh, v => v || 0);
+}
+/** "Na", "Cl-", "Cl^-", "Fe3+", "Fe^3+", "O2-", "O²⁻" -> { el, q } or null */
+function parseAtom(text) {
+  const t = String(text || '').trim().replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, c => '0123456789+-'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).replace(/\s+/g, '');
+  const m = t.match(/^([A-Z][a-z]?)\^?\(?(\d*)([+-]?)\)?$/);
+  if (!m || !SYMS().includes(m[1])) return null;
+  if (m[2] && !m[3]) return null;   // Fe3 is not an ion
+  const q = m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? +m[2] : 1) : 0;
+  return Math.abs(q) <= 8 ? { el: m[1], q } : null;
+}
+/** element (and charge) -> { Z, e, shells: [2, 8, 1], name: 'Na⁺' } */
+function shells(el, q = 0) {
+  const Z = SYMS().indexOf(el) + 1;
+  if (Z < 1) return null;
+  let sh = (SHELL_EXCEPT[el] || fillShells(Z)).slice();
+  const e = Z - q;
+  if (e < 0) return null;
+  if (q > 0) { let left = q; for (let n = sh.length - 1; n >= 0 && left > 0; n--) { const k = Math.min(sh[n], left); sh[n] -= k; left -= k; } while (sh.length && !sh[sh.length - 1]) sh.pop(); }
+  else if (q < 0) sh = fillShells(e);
+  const sup = n => String(n).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+  const name = el + (q ? (Math.abs(q) > 1 ? sup(Math.abs(q)) : '') + (q > 0 ? '⁺' : '⁻') : '');
+  return { Z, e, shells: sh, name };
+}
+/** draw a Bohr diagram object { type:'atom', el, q, x1, y1, x2, y2, color } */
+function drawShells(c, o, font) {
+  const info = shells(o.el, o.q || 0);
+  if (!info) return;
+  const x = Math.min(o.x1, o.x2), y = Math.min(o.y1, o.y2), w = Math.abs(o.x2 - o.x1), h = Math.abs(o.y2 - o.y1);
+  const labH = Math.min(w, h) * 0.12, S = Math.min(w, h - labH * 1.3), cx = x + w / 2, cy = y + (h - labH * 1.3) / 2;
+  const n = info.shells.length, R = S / 2 * 0.94, r0 = Math.max(S * 0.1, R / (n + 1.6) * 1.15), step = n ? (R - r0) / n : 0;
+  c.save();
+  // shells
+  c.lineWidth = Math.max(1, S * 0.008); c.strokeStyle = o.color; c.globalAlpha = 0.55;
+  for (let k = 1; k <= n; k++) { c.beginPath(); c.arc(cx, cy, r0 + step * k, 0, Math.PI * 2); c.stroke(); }
+  c.globalAlpha = 1;
+  // nucleus: protons (and neutrons, roughly) — the symbol on it
+  c.beginPath(); c.arc(cx, cy, r0, 0, Math.PI * 2); c.fillStyle = '#ffe3e3'; c.fill(); c.strokeStyle = '#e03131'; c.lineWidth = Math.max(1, S * 0.012); c.stroke();
+  c.fillStyle = '#c92a2a'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const fs = Math.max(6, r0 * (o.el.length > 1 ? 0.75 : 0.95));
+  c.font = `bold ${fs}px ${font}`; c.fillText(o.el, cx, cy - r0 * 0.12);
+  c.font = `${Math.max(5, r0 * 0.34)}px ${font}`; c.fillText(info.Z + 'p', cx, cy + r0 * 0.55);
+  // electrons, spread evenly round each shell (the first ones start at the top)
+  const dot = Math.max(1.6, Math.min(step * 0.16, S * 0.022));
+  info.shells.forEach((k, i) => {
+    const rr = r0 + step * (i + 1);
+    for (let j = 0; j < k; j++) {
+      const a = -Math.PI / 2 + (j / k) * Math.PI * 2 + i * 0.35;
+      c.beginPath(); c.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, dot, 0, Math.PI * 2);
+      c.fillStyle = '#1c7ed6'; c.fill();
+    }
+  });
+  // ions in brackets with the charge
+  if (o.q) {
+    c.strokeStyle = o.color; c.lineWidth = Math.max(1, S * 0.012); const b = R + S * 0.03, t = S * 0.05;
+    c.beginPath(); c.moveTo(cx - b + t, cy - b); c.lineTo(cx - b, cy - b); c.lineTo(cx - b, cy + b); c.lineTo(cx - b + t, cy + b);
+    c.moveTo(cx + b - t, cy - b); c.lineTo(cx + b, cy - b); c.lineTo(cx + b, cy + b); c.lineTo(cx + b - t, cy + b); c.stroke();
+    c.fillStyle = o.color; c.font = `bold ${Math.max(6, S * 0.09)}px ${font}`; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+    c.fillText((Math.abs(o.q) > 1 ? Math.abs(o.q) : '') + (o.q > 0 ? '+' : '−'), cx + b + S * 0.015, cy - b + S * 0.07);
+  }
+  // label: Na⁺ 2, 8
+  c.fillStyle = o.color; c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.font = `${labH}px ${font}`;
+  c.fillText(info.name + '   ' + info.shells.join(', '), cx, y + h - labH * 0.15);
+  c.restore();
+}
+
+window.BoardAtoms = { plan, mount, EXAMPLES, oxStates, match, shells, parseAtom, drawShells };
 })();
