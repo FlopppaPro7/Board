@@ -83,10 +83,19 @@ const STAMPS = {
       c.moveTo(38, 91); c.lineTo(38, 40); c.moveTo(62, 91); c.lineTo(62, 40); c.moveTo(34, 40); c.lineTo(66, 40);
       c.moveTo(34, 66); c.lineTo(66, 66); c.lineTo(66, 75); c.lineTo(34, 75); c.closePath();
     },
-    fx: (c, path) => {
-      path(p => { p.moveTo(50, 0); p.quadraticCurveTo(26, 22, 38, 38); p.lineTo(62, 38); p.quadraticCurveTo(74, 22, 50, 0); p.closePath(); });
-      c.fillStyle = '#f59f00'; c.globalAlpha = 0.75; c.fill();
-      path(p => { p.moveTo(50, 15); p.quadraticCurveTo(41, 27, 45, 37); p.lineTo(55, 37); p.quadraticCurveTo(59, 27, 50, 15); p.closePath(); });
+    fx: (c, path, o) => {   // o.off: no flame; o.flame 'yellow': safety flame (air hole shut), otherwise the hot blue flame
+      if (o.off) return;
+      const t = (typeof performance !== 'undefined' ? performance.now() : 0) / 1000, wob = o.hot ? Math.sin(t * 19) * 3 + Math.sin(t * 31) * 1.5 : 0;
+      if (o.flame === 'yellow') {
+        path(p => { p.moveTo(50 + wob, -8); p.quadraticCurveTo(22, 18, 38, 38); p.lineTo(62, 38); p.quadraticCurveTo(78, 18, 50 + wob, -8); p.closePath(); });
+        c.fillStyle = '#ffd43b'; c.globalAlpha = 0.8; c.fill();
+        path(p => { p.moveTo(50, 12); p.quadraticCurveTo(38, 26, 44, 37); p.lineTo(56, 37); p.quadraticCurveTo(62, 26, 50, 12); p.closePath(); });
+        c.fillStyle = '#ff922b'; c.globalAlpha = 0.6; c.fill(); c.globalAlpha = 1;
+        return;
+      }
+      path(p => { p.moveTo(50 + wob, 0); p.quadraticCurveTo(26, 22, 38, 38); p.lineTo(62, 38); p.quadraticCurveTo(74, 22, 50 + wob, 0); p.closePath(); });
+      c.fillStyle = '#748ffc'; c.globalAlpha = 0.6; c.fill();
+      path(p => { p.moveTo(50 + wob * 0.5, 15); p.quadraticCurveTo(41, 27, 45, 37); p.lineTo(55, 37); p.quadraticCurveTo(59, 27, 50 + wob * 0.5, 15); p.closePath(); });
       c.fillStyle = '#4dabf7'; c.globalAlpha = 0.85; c.fill(); c.globalAlpha = 1;
     },
   },
@@ -104,9 +113,15 @@ const STAMPS = {
     name: 'Thermometer', w: 16, h: 120,
     draw: c => { c.moveTo(28, 87); c.lineTo(28, 5); c.quadraticCurveTo(50, -2, 72, 5); c.lineTo(72, 87); c.moveTo(100, 93); c.ellipse(50, 93, 50, 6.7, 0, 0, Math.PI * 2); },
     marks: c => { for (let y = 15; y <= 80; y += 6.5) { c.moveTo(72, y); c.lineTo(y % 13 < 1 ? 52 : 60, y); } },
-    fx: (c, path) => {
-      path(p => { p.moveTo(100, 93); p.ellipse(50, 93, 50, 6.7, 0, 0, Math.PI * 2); p.rect(40, 40, 20, 50); });
+    fx: (c, path, o, w, h) => {   // o.reading: °C when it stands in something (the column goes -10 … 110 °C)
+      const top = o.reading == null ? 40 : 87 - 79 * Math.max(0, Math.min(1, (o.reading + 10) / 120));
+      path(p => { p.moveTo(100, 93); p.ellipse(50, 93, 50, 6.7, 0, 0, Math.PI * 2); p.rect(40, top, 20, 90 - top); });
       c.fillStyle = '#e03131'; c.globalAlpha = 0.85; c.fill(); c.globalAlpha = 1;
+      if (o.reading != null) {
+        const fs = Math.max(9, Math.min(22, h * 0.13));
+        c.font = `600 ${fs}px "Segoe UI", system-ui, -apple-system, Arial, sans-serif`; c.textAlign = 'left'; c.textBaseline = 'middle';
+        c.fillStyle = '#c92a2a'; c.fillText(Math.round(o.reading) + ' °C', w / 2 + fs * 0.4, -h / 2 + h * top / 100);
+      }
     },
   },
   stand: {
@@ -164,12 +179,6 @@ function drawStamp(c, o, hook) {
     c.globalAlpha = o.fill === 'light' ? 0.35 : 0.85;
     c.fillRect(-w / 2, -h / 2 + h * (o.level != null ? o.level : S.liquidTop || 0) / 100, w, h);
     c.globalAlpha = 1;
-    if (o.solid) {   // precipitate / undissolved solid sitting on the bottom
-      const top = h / 2 - h * 0.13;
-      c.fillStyle = o.solid; c.fillRect(-w / 2, top, w, h);
-      c.fillStyle = 'rgba(0,0,0,0.18)';
-      for (let i = 0; i < 14; i++) c.fillRect(-w / 2 + w * ((i * 37) % 100) / 100, top + (h * 0.13) * ((i * 53) % 100) / 100, Math.max(1, w * 0.02), Math.max(1, w * 0.02));
-    }
     if (o.gas) {     // fizzing bubbles
       c.strokeStyle = 'rgba(25,60,95,0.55)'; c.lineWidth = Math.max(0.8, w * 0.012);
       const lt = -h / 2 + h * (S.liquidTop || 0) / 100;
@@ -180,13 +189,22 @@ function drawStamp(c, o, hook) {
     }
     c.restore();
   }
+  if (S.body && o.solid) {   // precipitate / crystals / powder sitting on the bottom (with or without liquid)
+    path(S.body);
+    c.save(); c.clip();
+    const top = h / 2 - h * 0.13;
+    c.fillStyle = o.solid; c.fillRect(-w / 2, top, w, h);
+    c.fillStyle = 'rgba(0,0,0,0.18)';
+    for (let i = 0; i < 14; i++) c.fillRect(-w / 2 + w * ((i * 37) % 100) / 100, top + (h * 0.13) * ((i * 53) % 100) / 100, Math.max(1, w * 0.02), Math.max(1, w * 0.02));
+    c.restore();
+  }
   if (hook && S.body) { path(S.body); c.save(); c.clip(); hook(c, 'in', w, h, S, o); c.restore(); }
   if (o.drip) {   // a drop falling from a burette tip
     c.fillStyle = o.liquid || '#4dabf7'; c.globalAlpha = 0.9;
     c.beginPath(); c.ellipse(0, h / 2 + h * 0.035, Math.max(1.5, w * 0.09), Math.max(2, h * 0.016), 0, 0, Math.PI * 2); c.fill();
     c.globalAlpha = 1;
   }
-  if (S.fx) S.fx(c, path);
+  if (S.fx) S.fx(c, path, o, w, h);
   c.strokeStyle = o.color; c.lineWidth = o.size; c.lineCap = 'round'; c.lineJoin = 'round';
   path(S.draw); c.stroke();
   if (S.marks) { path(S.marks); c.lineWidth = Math.max(0.5, o.size * 0.6); c.stroke(); }

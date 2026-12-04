@@ -181,14 +181,15 @@ function swirl(run, t0, dur, from, to) {
 }
 /** bubbles of gas: from a lump (src) or from all over the bottom */
 function bubbles(run, t0, dur, rate, o = {}) {
-  emit(run, t0, dur, rate, (r, k) => {
-    if (!r.wet) return;
-    const g = geo(r.kind), ch = o.src ? r.chunks[o.src] : null, [a, b] = surfaceSpan(r.kind, g.bot - 8);
-    const live = ch && ch.age != null && ch.r > 0.4;
-    const x = live ? ch.x + rnd(-ch.r, ch.r) * 0.25 : rnd(a + 2, b - 2), y = live ? ch.y - ch.r * 0.4 : g.bot - rnd(2, 8);
-    const sz = o.size || 1;
-    add(r, { k: 'bub', x, y, vy: -rnd(18, 34) * (o.speed || 1), ay: -40 * (o.speed || 1), r: rnd(0.9, 2.2) * sz, gr: 0.9 * sz, wob: rnd(8, 22), wf: rnd(6, 13), ph: rnd(0, 6), life: 5 });
-  });
+  emit(run, t0, dur, rate, r => spawnBub(r, o));
+}
+function spawnBub(r, o = {}) {
+  if (!r.wet) return;
+  const g = geo(r.kind), ch = o.src ? r.chunks[o.src] : null, [a, b] = surfaceSpan(r.kind, g.bot - 8);
+  const live = ch && ch.age != null && ch.r > 0.4;
+  const x = live ? ch.x + rnd(-ch.r, ch.r) * 0.25 : rnd(a + 2, b - 2), y = live ? ch.y - ch.r * 0.4 : g.bot - rnd(2, 8);
+  const sz = o.size || 1;
+  add(r, { k: 'bub', x, y, vy: -rnd(18, 34) * (o.speed || 1), ay: -40 * (o.speed || 1), r: rnd(0.9, 2.2) * sz, gr: 0.9 * sz, wob: rnd(8, 22), wf: rnd(6, 13), ph: rnd(0, 6), life: o.life ? rnd(o.life * 0.5, o.life) : 5 });
 }
 /** a frothy head of foam on the surface */
 function foamHead(run, t0, dur, rate, col = '#ffffff') {
@@ -200,11 +201,12 @@ function foamHead(run, t0, dur, rate, col = '#ffffff') {
 }
 /** steam (white) or smoke (any colour) rising out of the mouth */
 function puff(run, t0, dur, rate, col, o = {}) {
-  emit(run, t0, dur, rate, r => {
-    const m = mouth(r), big = o.big || 1;
-    add(r, { k: o.kind || 'smoke', out: 1, x: m.x + rnd(-m.hw, m.hw) * 0.7, y: m.y + rnd(-2, 2), vx: rnd(-8, 8) + (o.wind || 0), vy: -rnd(18, 34) * (o.speed || 1), ay: -6, dr: 0.6,
-      r: rnd(3, 6) * big, gr: rnd(6, 11) * big, life: rnd(1.3, 2.3) * (o.long || 1), col, a: o.a || 0.6 });
-  });
+  emit(run, t0, dur, rate, r => spawnPuff(r, col, o));
+}
+function spawnPuff(r, col, o = {}) {
+  const m = mouth(r), big = o.big || 1;
+  add(r, { k: o.kind || 'smoke', out: 1, x: m.x + rnd(-m.hw, m.hw) * 0.7, y: m.y + rnd(-2, 2), vx: rnd(-8, 8) + (o.wind || 0), vy: -rnd(18, 34) * (o.speed || 1), ay: -6, dr: 0.6,
+    r: rnd(3, 6) * big, gr: rnd(6, 11) * big, life: rnd(1.3, 2.3) * (o.long || 1), col, a: o.a || 0.6 });
 }
 function steam(run, t0, dur, pow) {
   puff(run, t0, dur, 8 + 8 * pow, '#ffffff', { kind: 'steam', a: 0.45 + 0.15 * pow, big: 0.8 + 0.3 * pow });
@@ -337,6 +339,25 @@ function effectsFor(run, e, t, spec, said) {
   const m = metalOf(id), mcol = (Rx.colorOf(m) || {}).solid;
   const gone = l => !left.has(l);
   let handledGas = false, handledSolid = false;
+  if (/^h\d+$/.test(id)) {   // something breaking down in the burner's heat
+    handledGas = handledSolid = true;
+    if (gasP.includes('NO2')) { fog(run, t + 0.1, 3.2, '#c2571a', 0.45); puff(run, t + 0.2, 3, 10, '#c2571a', { a: 0.6, big: 1.1 }); SND.crackle(t, 1.8); }
+    if (gasP.includes('I2')) { fog(run, t + 0.1, 3.4, '#9c36b5', 0.55); puff(run, t + 0.3, 3, 9, '#9c36b5', { a: 0.5 }); }
+    if (gasP.includes('NH3') && gasP.includes('HCl')) { fog(run, t + 0.2, 3, '#f8f9fa', 0.5); puff(run, t + 0.4, 2.8, 12, '#f8f9fa', { a: 0.7, big: 1.2 }); }
+    if (gasP.includes('H2O')) { condense(run, t + 0.3); puff(run, t + 0.3, 2.4, 9, '#ffffff', { kind: 'steam', a: 0.5 }); SND.hiss(t + 0.2, 2); }
+    if (gasP.includes('CO2')) puff(run, t + 0.2, 2.4, 6, '#f1f3f5', { kind: 'steam', a: 0.3, big: 0.7 });
+    if (gasP.includes('O2')) {
+      if (run.wet) { bubbles(run, t + 0.1, 2.6, 40); SND.fizz(t + 0.1, 2.6, 0.7); }
+      else { sparks(run, t + 0.1, 1.6, 12, R.has('KMnO4') ? '#e599f7' : '#ffd8a8'); }
+    }
+    if (P.includes('C')) puff(run, t + 0.4, 2.8, 10, '#343a40', { a: 0.55, big: 1.1 });
+    return;
+  }
+  if (id === 'dry') {   // boiled dry: crystals glint as they form
+    emit(run, t + 0.2, 2, 9, r => { const g = geo(r.kind), [a, b] = surfaceSpan(r.kind, g.bot - 4); add(r, { k: 'glint', x: rnd(a + 2, b - 2), y: g.bot - rnd(1, 9), r: rnd(1.6, 3), life: rnd(0.5, 0.9), col: '#ffffff' }); });
+    SND.twinkle(t + 0.4);
+    return;
+  }
   if (id.startsWith('water:')) {
     handledGas = true;
     if (m === 'K' || m === 'Na' || m === 'Li') {
@@ -474,13 +495,13 @@ function effectsFor(run, e, t, spec, said) {
 
 // ------------------------------------------------------------ starting effects
 /** what to keep on the container so the reaction can be played again */
-function record(r, before, c, added) {
+function record(r, before, c, added, heated) {
   const lab = (c.fill && c.fill !== 'none') ? c.liquid : null;
   return {
     ev: (r.events || []).map(e => ({ id: e.id, r: e.r.map(t => t.label), p: e.p.map(t => [t.label, t.state || '']), note: e.note || '' })),
     add: added.map(a => [a.label, a.state || '']),
     from: before.liquid || null, to: lab, sFrom: before.solid || null, sTo: c.solid || null,
-    wet: !!(r.water || before.wet), left: (c.contents || []).map(x => x.label),
+    wet: !!(r.water || before.wet), left: (c.contents || []).map(x => x.label), heat: !!heated,
   };
 }
 function play(o, spec) {
@@ -493,10 +514,11 @@ function play(o, spec) {
   const made = !spec.from && spec.to && (spec.ev || []).length && !(spec.add || []).some(a => a[0] === 'H2O');
   if (!spec.from && spec.to) { const f0 = made ? t + 0.6 : 0.05; run.fill = { t0: f0, dur: made ? 1.4 : 0.8 }; if (!made) SND.glug(0.05); }
   if (spec.from && spec.to && spec.from !== spec.to) swirl(run, t, 1.7, spec.from, spec.to);
-  if (spec.sFrom && spec.sFrom !== spec.sTo && !run.pileOut) run.pileOut = { t0: t + 0.2, dur: 2.2 };
+  if (spec.heat && spec.sFrom && spec.sTo && spec.sFrom !== spec.sTo) run.solidX = { from: spec.sFrom, to: spec.sTo, t0: t + 0.3, dur: 2.4 };   // the solid changes colour
+  else if (spec.sFrom && spec.sFrom !== spec.sTo && !run.pileOut) run.pileOut = { t0: t + 0.2, dur: 2.2 };
   const said = new Set();
   (spec.ev || []).forEach((e, i) => effectsFor(run, e, t + i * 0.35, spec, said));
-  if (spec.sTo && spec.sTo !== spec.sFrom && !run.pile) run.pile = { col: spec.sTo, t0: t + 0.3, dur: 1.6 };
+  if (spec.sTo && spec.sTo !== spec.sFrom && !run.pile && !run.solidX) run.pile = { col: spec.sTo, t0: t + 0.3, dur: 1.6 };
   upto(run, t + 1);
   last = performance.now();
   redraw();
@@ -522,6 +544,37 @@ function flameTest(o, label) {
   return { el, color: FLAME[el][0], word: FLAME[el][1] };
 }
 function clear() { runs.clear(); flash = null; redraw(); }
+
+/** called every frame while a burner heats this container: st = { T, wet, boil, level, k (how much heat 0..1) } */
+function heatUp(o, st, dt) {
+  if (!prefs.on) return;
+  let run = runs.get(o.id);
+  if (!run || run.kind !== o.kind) { run = newRun(o, { ev: [], wet: st.wet }); runs.set(o.id, run); last = performance.now(); }
+  run.wet = st.wet;
+  if (st.wet && st.level != null) { run.lt = st.level; run.liquid = o.liquid || run.liquid; }
+  run.end = Math.max(run.end, run.t + 0.8);
+  run.heatAt = run.t; run.heatT = st.T; run.heatK = st.k;
+  const T = st.T, k = st.k;
+  const n = rate => { const x = Math.max(0, rate) * dt; return Math.floor(x) + (Math.random() < x % 1 ? 1 : 0); };
+  if (st.wet) {
+    for (let i = n(5 * k * clamp((T - 35) / 65, 0, 1)); i--;) {   // shimmering hot streaks rising
+      const g = geo(o.kind), [a, b] = surfaceSpan(o.kind, g.bot - 6);
+      add(run, { k: 'ink', x: rnd(a + 4, b - 4), y: g.bot - rnd(2, 10), vx: rnd(-3, 3), vy: -rnd(8, 16), sw: rnd(-2, 2), r: rnd(2, 3.5), gr: 4, life: 1.4, col: '#ffffff', a: 0.3 });
+    }
+    if (st.boil) {
+      for (let i = n(55 * k); i--;) spawnBub(run, { size: rnd(1.2, 2), speed: 1.4 });
+      for (let i = n(12 * k); i--;) { const [a, b] = surfaceSpan(o.kind, run.lt); add(run, { k: 'ripple', x: rnd(a + 3, b - 3), y: run.lt, r: 1, gr: 18, life: 0.5, col: '#ffffff' }); }
+      for (let i = n(11 * k); i--;) spawnPuff(run, '#ffffff', { kind: 'steam', a: 0.5, big: 1 });
+      if (run.t - (run.boilSnd || -9) > 1.2) { run.boilSnd = run.t; noise(0, 1.4, 'bandpass', 700, 420, 1.2, 0.05 * k, 0.25, 26); }
+    } else if (T > 65) {
+      for (let i = n(30 * k * (T - 65) / 35); i--;) spawnBub(run, { size: 0.55, speed: 0.6, life: 1.6 });   // tiny bubbles that collapse before the top
+      if (T > 85) for (let i = n(3 * k); i--;) spawnPuff(run, '#ffffff', { kind: 'steam', a: 0.25, big: 0.6 });
+    }
+  } else if (T > 120) {
+    for (let i = n(3 + 4 * k); i--;) { const m = mouth(run); add(run, { k: 'shim', out: 1, x: m.x + rnd(-m.hw, m.hw) * 0.6, y: m.y - 2, vy: -rnd(22, 30), r: rnd(6, 10), life: rnd(0.9, 1.4), ph: rnd(0, 6) }); }
+  }
+  redraw();
+}
 
 // ------------------------------------------------------------ every frame
 function tick(now) {
@@ -598,7 +651,7 @@ function view(o) {
   const v = Object.assign({}, o);
   if (run.col) v.liquid = mixCol(run.col.from, run.col.to, smooth((run.t - run.col.t0) / run.col.dur));
   if (run.fill) { const g = geo(o.kind); v.level = g.bot - (g.bot - run.lt) * smooth((run.t - run.fill.t0) / run.fill.dur); }
-  if (run.spec.sFrom !== run.spec.sTo || run.pile || run.pileOut) v.solid = null;   // drawn by the effect instead
+  if (run.spec.sFrom !== run.spec.sTo || run.pile || run.pileOut || run.solidX) v.solid = null;   // drawn by the effect instead
   if (run.t < run.end - 0.4) v.gas = false;
   if (run.shake) {
     const k = (run.t - run.shake.t0) / run.shake.dur;
@@ -631,6 +684,14 @@ function drawIn(c, run, w, h) {
     gr.addColorStop(0, rgba(gl.col, gl.a * k * (0.85 + 0.15 * Math.sin(t * 11))));
     gr.addColorStop(1, rgba(gl.col, 0));
     c.fillStyle = gr; c.fillRect(-w / 2, top, w, h / 2 - top);
+  }
+  if (run.solidX) solidLayer(c, w, h, mixCol(run.solidX.from, run.solidX.to, smooth((t - run.solidX.t0) / run.solidX.dur)), 1);
+  if (run.heatAt != null && t - run.heatAt < 0.3) {   // the flame underneath
+    const hot = run.wet ? 0.12 : clamp((run.heatT - 100) / 400, 0.08, 0.45), top = run.wet ? Y(run.lt) : -h / 2;
+    const gr = c.createLinearGradient(0, h / 2, 0, h / 2 - h * 0.35);
+    gr.addColorStop(0, rgba(run.wet ? '#ff922b' : '#f03e3e', hot * (run.heatK || 1) * (0.85 + 0.15 * Math.sin(t * 13))));
+    gr.addColorStop(1, rgba('#ff922b', 0));
+    c.fillStyle = gr; c.fillRect(-w / 2, Math.max(top, h / 2 - h * 0.35), w, h);
   }
   if (run.pileOut && run.spec.sFrom) solidLayer(c, w, h, run.spec.sFrom, 1 - smooth((t - run.pileOut.t0) / run.pileOut.dur));
   if (run.pile) solidLayer(c, w, h, run.pile.col, pileH(run));
@@ -704,11 +765,12 @@ function drawPart(c, p, run, x, y, s) {
       c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x - r * 0.35, y - r * 0.35, r * 0.3, 0, Math.PI * 2); c.fill();
       break;
     }
-    case 'steam': {
+    case 'steam': {   // soft white puff with a faint grey edge so it shows on a white board
       const a = (p.a || 0.5) * Math.min(1, k * 5) * (1 - k);
       const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, rgba(p.col, a)); g.addColorStop(1, rgba(p.col, 0));
+      g.addColorStop(0, rgba(p.col, a)); g.addColorStop(0.7, rgba(mixCol(p.col, '#adb5bd', 0.35), a * 0.7)); g.addColorStop(1, rgba('#adb5bd', 0));
       c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = `rgba(134,142,150,${(0.3 * a).toFixed(3)})`; c.lineWidth = Math.max(0.6, s * 0.5); c.beginPath(); c.arc(x, y, r * 0.8, 0, Math.PI * 2); c.stroke();
       break;
     }
     case 'smoke': {
@@ -802,5 +864,5 @@ function drawScreen(ctx, W, H) {
 const busy = () => runs.size > 0 || !!flash;
 const playing = id => runs.has(id);
 
-window.BoardFX = { play, record, swirl: swirlOnly, flameTest, view, hook, tick, drawTop, drawScreen, busy, playing, clear, prefs, setPref, setRedraw: fn => { redraw = fn; }, FLAME };
+window.BoardFX = { play, record, heat: heatUp, bottom: kind => geo(kind).bot, swirl: swirlOnly, flameTest, view, hook, tick, drawTop, drawScreen, busy, playing, clear, prefs, setPref, setRedraw: fn => { redraw = fn; }, FLAME };
 })();

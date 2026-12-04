@@ -36,6 +36,17 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   makes white smoke, and H₂O₂ + MnO₂ foams out of the top (elephant's toothpaste). Zinc in copper sulfate gets a copper
   coat. Sounds (fizz, pop, bang, whoosh) are made on the fly.
   - **Flame test**: drop a formula like `NaCl`, `KCl`, `CuCl2`, `SrCl2` on a Bunsen burner to colour its flame.
+- **Heating with the Bunsen burner**: put glassware just above a lit burner (on a tripod, or a test tube held at the
+  flame's tip) and it heats up.
+  - **Water**: shimmering streaks and tiny bubbles appear, then a rolling boil with steam at 100 °C. The level drops as
+    it boils away, and when it is dry the salts are left as crystals (salt water → NaCl, copper sulfate → blue CuSO₄·5H₂O).
+  - **Dry solids** keep getting hotter and break down at their own temperature. Baking soda gives off CO₂ and steam. Blue
+    CuSO₄·5H₂O turns white, and green CuCO₃ turns black. KMnO₄ crackles out oxygen, and nitrates give brown NO₂. Iodine
+    sublimes into purple vapour, NH₄Cl turns into white smoke, sugar chars black and limestone needs strong heat. Each
+    one writes its equation (`2NaHCO3 —Δ→ Na2CO3 + H2O + CO2(g)`).
+  - **Thermometer**: stand one in the glass to read the temperature. Off the heat, things cool back down.
+  - **Burner menu**: hold the burner to light it, turn it off, or switch between the hot blue flame and the gentle
+    yellow one (air hole shut).
   - Hold the glassware → **Play the reaction again ▶**. Effects and Sound can be turned off in the Lab stamps panel or that
     menu. Reduced-motion settings skip the flash and shake.
 - **Handwriting → text**: write an equation with the pen, then box it with the Molecule tool (or select the strokes and press
@@ -45,6 +56,19 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   - It **learns your handwriting**: if a reading is wrong, hold it → **Fix the reading** (or double-tap it with Select) and
     type it right — the strokes of the characters you changed are kept as examples of how you write them. **Read as …**
     offers the next best readings. Learnt examples stay in this browser.
+  - A **small neural network** (inknet.js) helps read each character. It was trained on over a million random
+    computer-made scribbles (the stroke templates slanted, stretched, wobbled, strokes joined up or lifted, plus real
+    handwriting) and now reads messy writing much better: on a test of 72 messy formulas it read 59 right instead of 40.
+    Short formulas with one capital and a raised charge (`Fe³⁺`, `Mg²⁺`) also read right much more often.
+    To train it again: `node tools/train-inknet.js` (writes inknet-weights.js; `--hold` reports how it reads real samples
+    it has not seen).
+  - **Handwriting training page** (hold the board → **Train my handwriting…**, or open `train.html`): it shows random
+    things to write, like `100A`, `BC`, `H2SO4`, `Fe³⁺`, `NaCl(aq)` or `2H2 + O2 → 2H2O`, and says how it read them.
+    Characters it reads wrongly become examples for the reader straight away, and every character you write is kept
+    as a training sample. **Train on my writing** then trains the network further on your samples, in the browser
+    (a few seconds), checking it still reads every other character. Modes: Mixed, Letters & numbers, Formulas, Ions,
+    States, Equations and **My hardest** (the characters it gets wrong most). An open board picks up what it learned.
+    **Back to the built-in network** and **Forget my handwriting** undo it.
   - Hold the text for **Balance the equation** (`C3H8 + O2 -> CO2 + H2O` → `C3H8 + 5O2 -> 3CO2 + 4H2O`, works with ions too),
     **Add states** (fills in the missing ones: water (l), gases (g), dissolved salts/acids/ions (aq), metals and
     precipitates (s)) and **Back to handwriting**.

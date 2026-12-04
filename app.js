@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.10.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -35,6 +35,12 @@ const BOXY = new Set(['rect', 'ellipse', 'stamp']);   // objects stored as a box
 const INK_KEY = 'board_ink_v1';
 try { Ink.setSamples(JSON.parse(localStorage.getItem(INK_KEY) || '{}')); } catch { /* ignore */ }
 const saveInk = () => { try { localStorage.setItem(INK_KEY, JSON.stringify(Ink.samples())); } catch { /* full: keep going */ } };
+// the training page (train.html) in another tab teaches the reader and the neural network: pick up what it learned
+const openTraining = () => window.open('train.html', '_blank');
+window.addEventListener('storage', e => {
+  if (e.key === INK_KEY) { try { Ink.setSamples(JSON.parse(e.newValue || '{}')); } catch { /* ignore */ } }
+  else if (window.BoardInkNet && (e.key === window.BoardInkNet.KEY || e.key === null)) window.BoardInkNet.load();
+});
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('board_prefs') || '{}') || {}; } catch { return {}; } })();
 let paletteName = PALETTES[prefs.palette] || prefs.palette === MY_COLORS ? prefs.palette : 'Default';
 let customColors = Array.isArray(prefs.custom) ? prefs.custom.filter(c => /^#[0-9a-f]{6}$/i.test(c)) : [];
@@ -394,13 +400,15 @@ function selectionHandles() {
 }
 function render() {
   renderQueued = false;
+  const heating = heatTick(performance.now());
   FX.tick(performance.now());
   const p = page(), v = p.view;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = p.bg; ctx.fillRect(0, 0, W, H);
   drawPattern(ctx, p, v, W, H);
   ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.px, dpr * v.py);
-  for (const o of p.objects) if (o !== editingObj && !phys.hidden.has(o.id)) drawObj(ctx, o);
+  for (const o of p.objects) if (isBurner(o) && !phys.hidden.has(o.id)) drawObj(ctx, o);   // burners first: their flame goes under the glass
+  for (const o of p.objects) if (o !== editingObj && !isBurner(o) && !phys.hidden.has(o.id)) drawObj(ctx, o);
   if (drawing) drawObj(ctx, drawing);
   drawPhysWorld(ctx);
   FX.drawTop(ctx);
@@ -439,7 +447,7 @@ function render() {
   }
   drawPhysOverlay(ctx);
   FX.drawScreen(ctx, W, H);
-  if (FX.busy()) requestRender();   // keep animating while a reaction plays
+  if (heating || FX.busy()) requestRender();   // keep animating while something heats or a reaction plays
 }
 
 // ---------------------------------------------------------------- selection helpers
@@ -450,7 +458,7 @@ function selectionChanged() {
   // one handy chemistry button for the picked thing: glassware menu, pick its atoms, or text -> molecule
   const one = selection.size === 1 && tool === 'select' ? selectedObjs()[0] : null;
   const sel = tool === 'select' ? selectedObjs() : [];
-  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)']
+  const ctx = isContainer(one) ? ['Lab ▾', 'Put in, look inside, indicator, pour out…'] : isBurner(one) ? ['Burner ▾', 'Light it, turn it off, blue or yellow flame'] : one && one.type === 'mol' ? ['Atoms', 'Pick its atoms (chem select)']
     : one && one.type === 'text' ? (textItems(one).length ? ['Chem ▾', 'Balance, fix the reading, molecule…'] : ['Molecule', 'Turn this formula into a molecule'])
     : sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into formula text'] : null;
   $('#selCtx').hidden = !ctx;
@@ -1447,9 +1455,113 @@ function textItems(o) {
   if (o.ink) {
     items.push({ label: 'Fix the reading (it learns)', fn: () => { if (tool !== 'select') setTool('select'); setSelection([o.id]); startTextEdit(o, false); } });
     if (o.text === o.ink.read) for (const alt of o.ink.alts || []) items.push({ label: 'Read as ' + Chem.formatChem(alt), fn: () => { pushUndo(); const n = learnFromText(o, alt); o.text = alt; touch(); if (n) toast('Learned ' + n + ' of your characters'); } });
-    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) });
+    items.push({ label: 'Back to handwriting', fn: () => inkBack(o) }, { label: 'Train my handwriting…', fn: openTraining });
   }
   return items;
+}
+
+// ---------------------------------------------------------------- heating with the Bunsen burner
+// Glassware just above a lit burner (on a tripod, or a test tube held in the flame) warms up: water boils at 100 °C and
+// boils away, leaving crystals; dry solids get hotter and break down (Rx.heat). A thermometer standing in it shows the
+// temperature. Off the heat things cool back to room temperature.
+const ROOM = 20;
+function isBurner(o) { return !!o && o.type === 'stamp' && o.kind === 'burner'; }
+let heatLast = 0;
+/** the burner heating this glass and how strongly (0..1), or null */
+function heatFrom(c, burners, evenOff) {
+  const b = boxOf(c), bottom = b.y + b.h, cx = b.x + b.w / 2;
+  let best = null;
+  for (const u of burners) {
+    if (u.off && !evenOff) continue;
+    const bb = boxOf(u), tip = bb.y, fx = bb.x + bb.w / 2;   // the flame's tip is the top of the burner
+    if (Math.abs(cx - fx) > b.w / 2 + bb.w * 0.2) continue;
+    const d = (tip - bottom) / bb.h;   // above the tip > 0, down in the flame < 0
+    if (d < -0.6 || d > 0.9) continue;
+    const k = (d <= 0.15 ? 1 : 1 - (d - 0.15) / 0.75 * 0.7) * (u.flame === 'yellow' ? 0.45 : 1);
+    if (!best || k > best.k) best = { u, k };
+  }
+  return best;
+}
+const waterKey = () => Rx.keyOf('H2O');
+const isWet = c => !!c.fill && c.fill !== 'none' && (!(c.contents || []).length || c.contents.some(x => x.key === waterKey()));
+const levelOf = c => (c.level != null ? c.level : Chem.STAMPS[c.kind].liquidTop || 0);
+/** called every frame from render: returns true while anything is heating or cooling */
+function heatTick(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - (heatLast || now)) / 1000));
+  heatLast = now;
+  if (physActive()) return false;
+  const objs = page().objects, burners = objs.filter(isBurner);
+  let busy = false;
+  for (const u of burners) u.hot = false;
+  for (const c of objs) {
+    if (!isContainer(c)) continue;
+    const src = burners.length ? heatFrom(c, burners) : null;
+    const T0 = c.temp != null ? c.temp : ROOM;
+    if (!src && T0 <= ROOM + 0.5) { if (c.temp != null) { delete c.temp; c.boiling = false; } continue; }
+    busy = true;
+    const wet = isWet(c);
+    let T = T0;
+    if (src) {
+      src.u.hot = true;
+      const top = wet ? 100 : src.u.flame === 'yellow' ? 280 : 450;
+      T = Math.min(top, T + (wet ? 11 : 55) * src.k * dt);
+    } else T = ROOM + (T - ROOM) * Math.exp(-dt * (wet ? 0.07 : 0.12));
+    c.temp = T;
+    const boil = !!src && wet && T >= 99.5;
+    if (boil && !c.boiling) toast('Boiling: water boils at 100 °C. Keep heating to boil it dry');
+    c.boiling = boil;
+    if (boil) evaporate(c, src.k, dt);
+    if (src) {
+      if (heatReact(c, T, isWet(c))) continue;
+      FX.heat(c, { T, wet: isWet(c), boil: c.boiling, level: levelOf(c), k: src.k }, dt);
+    }
+  }
+  for (const t of objs) {   // thermometers standing in glassware
+    if (t.type !== 'stamp' || t.kind !== 'thermometer') continue;
+    const bb = boxOf(t), c = containerAt(bb.x + bb.w / 2, bb.y + bb.h * 0.92, null);
+    if (c) t.reading = c.temp != null ? c.temp : ROOM; else if (t.reading != null) delete t.reading;
+  }
+  return busy;
+}
+/** boiling water slowly boils away; when it is gone, what was dissolved is left as crystals */
+function evaporate(c, k, dt) {
+  const lt0 = Chem.STAMPS[c.kind].liquidTop || 0, bot = FX.bottom(c.kind) - 3;
+  c.level = Math.min(bot, levelOf(c) + Math.max(10, bot - lt0) / 28 * k * dt);   // about half a minute in a hot flame
+  if (c.level >= bot) dryOut(c);
+}
+function dryOut(c) {
+  pushUndo();
+  const before = { liquid: c.liquid, solid: c.solid || null, wet: true };
+  const r = Rx.dryUp(c.contents || []);
+  c.contents = r.contents; c.level = null; c.fill = 'none'; c.ind = false; c.boiling = false; c.gas = false;
+  refreshLook(c, false);
+  const ev = [{ id: 'dry', note: '', r: [], p: r.made.map(l => ({ label: l, state: 's' })) }];
+  c.fx = FX.record({ events: ev, water: false }, before, c, [], true);
+  FX.play(c, c.fx);
+  const went = r.gone.length ? ' (' + r.gone.join(', ') + ' went off with the steam)' : '';
+  toast(Chem.formatChem(r.made.length ? 'Boiled dry: ' + r.made.join(', ') + ' crystals are left' + went : 'Boiled dry: nothing is left' + went), 4500);
+  touch(); updatePanels();
+}
+/** something in the hot glass breaks down (thermal decomposition, sublimation, charring) */
+function heatReact(c, T, wet) {
+  const r = Rx.heat(c.contents || [], T, wet);
+  if (!r) return false;
+  pushUndo();
+  const before = { liquid: c.fill && c.fill !== 'none' ? c.liquid : null, solid: c.solid || null, wet };
+  c.contents = r.contents.map(({ key, label, state }) => ({ key, label, state }));
+  refreshLook(c, r.gas && wet);
+  writeEquation(c, r.steps);
+  c.fx = FX.record(r, before, c, [], true);
+  FX.play(c, c.fx);
+  toast(Chem.formatChem(r.notes[0] + '  (' + Math.round(T) + ' °C)'), 4500);
+  touch(); updatePanels();
+  return true;
+}
+function burnerItems(u) {
+  return [
+    { label: u.off ? 'Light the burner' : 'Turn the burner off', fn: () => { pushUndo(); u.off = !u.off; touch(); } },
+    u.off ? null : { label: u.flame === 'yellow' ? 'Blue flame (air hole open: hot)' : 'Yellow flame (air hole shut: gentle)', fn: () => { pushUndo(); u.flame = u.flame === 'yellow' ? 'blue' : 'yellow'; touch(); } },
+  ].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- mixing in glassware
@@ -1492,6 +1604,7 @@ function flameTestAt(o, b, set) {
   const burner = containerAt(b.x + b.w / 2, b.y + b.h / 2, set, q => q.type === 'stamp' && q.kind === 'burner');
   if (!burner) return false;
   const label = speciesLabels(o)[0];
+  if (burner.off) { toast('Light the burner first (hold it → Light the burner)'); return false; }
   const r = label && FX.flameTest(burner, label);
   if (!r) { toast(label ? 'No flame colour for ' + Chem.formatChem(label) + ' — try a metal salt (NaCl, KCl, CuSO4…)' : 'Drop a formula on the burner'); return false; }
   toast(Chem.formatChem('Flame test: ' + label + ' → ' + r.word + ' flame (' + r.el + ')'), 4000);
@@ -1535,7 +1648,8 @@ function writeEquation(c, steps) {
   if (!t) { t = { id: uid(), type: 'text', x: 0, y: 0, text: '', color: c.color, size: fs, rot: 0, chem: true }; page().objects.push(t); c.eqId = t.id; }
   t.text = (t.text ? t.text.split('\n') : []).concat(steps).slice(-4).join('\n');   // keep the last few steps
   const m = textMetrics(t);
-  t.x = b.x + b.w / 2 - m.w / 2; t.y = b.y + b.h + Chem.labelHeight(c) + fs * 0.3;
+  if (heatFrom(c, page().objects.filter(isBurner), true)) { t.x = b.x + b.w + fs * 0.8; t.y = b.y; }   // a burner is underneath: write it beside
+  else { t.x = b.x + b.w / 2 - m.w / 2; t.y = b.y + b.h + Chem.labelHeight(c) + fs * 0.3; }
 }
 function askContainer(c, sx, sy) {
   askFormula(sx, sy, 'Put in the ' + Chem.STAMPS[c.kind].name.toLowerCase() + ': HCl, NaOH, water…', v => {
@@ -1565,7 +1679,7 @@ function containerItems(c, cx, cy) {
   const has = !!(c.contents && c.contents.length);
   return [
     { label: 'Put a substance in…', fn: () => askContainer(c, cx - stage.getBoundingClientRect().left, cy - stage.getBoundingClientRect().top) },
-    { label: 'What is inside?', fn: () => toast(Chem.formatChem(has ? Rx.describe(c.contents) : 'Empty') + (has || c.ind ? '  ·  ' + Rx.indicator(c.contents || [])[1] : ''), 4000), disabled: !has && !c.ind },
+    { label: 'What is inside?', fn: () => toast(Chem.formatChem(has ? Rx.describe(c.contents) : 'Empty') + (has || c.ind ? '  ·  ' + Rx.indicator(c.contents || [])[1] : '') + (c.temp > ROOM + 1 ? '  ·  ' + Math.round(c.temp) + ' °C' : ''), 4000), disabled: !has && !c.ind && !(c.temp > ROOM + 1) },
     { label: c.ind ? 'Take out the indicator' : 'Add universal indicator', fn: () => { pushUndo(); const old = c.fill && c.fill !== 'none' ? c.liquid : null; c.ind = !c.ind; refreshLook(c); FX.swirl(c, old); touch(); if (c.ind) toast(Rx.indicator(c.contents || [])[1], 3000); } },
     c.fx ? { label: 'Play the reaction again ▶', fn: () => { if (!FX.prefs.on) toast('Reaction effects are off (turn them on below)'); FX.play(c, c.fx); }, disabled: !FX.prefs.on } : null,
     { label: 'Pour out as molecules', fn: () => pourOut(c), disabled: !has },
@@ -2035,6 +2149,7 @@ function molMenu(cx, cy, wx, wy) {
   } else {
     const hit = topHit(wx, wy);
     if (isContainer(hit)) items.push(...containerItems(hit, cx, cy), '-');
+    if (isBurner(hit)) items.push(...burnerItems(hit), '-');
     if (hit && hit.type === 'text') items.push(...textItems(hit), { label: 'Make molecule', fn: () => textToMolecules(hit) }, '-');
     const sx = mouse.sx, sy = mouse.sy;
     items.push({ label: 'New molecule here…', fn: () => askFormula(sx, sy, 'Type a formula: NH3, H2O, CH3COOH…', v => placeFormula(v, wx, wy)) },
@@ -2103,10 +2218,11 @@ function openCanvasMenu(cx, cy) {
   const items = [];
   const one = selection.size === 1 ? selectedObjs()[0] : null;
   if (isContainer(one)) items.push(...containerItems(one, cx, cy), '-');
+  else if (isBurner(one)) items.push(...burnerItems(one), '-');
   else if (one && one.type === 'mol') items.push({ label: 'Pick atoms (chem select)', fn: () => enterChem(one, wx, wy) }, { label: 'Write its formula', fn: () => { pushUndo(); formulaTextFor(one); touch(); } }, '-');
   else if (one && one.type === 'text') items.push(...textItems(one), { label: 'Make molecule', fn: () => textToMolecules(one) }, '-');
   const inkSel = selectedObjs().filter(o => o.type === 'stroke');
-  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, '-');
+  if (inkSel.length) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, { label: 'Train my handwriting…', fn: openTraining }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
     { label: 'Bring to front', fn: () => reorderSelection(true) },
@@ -2117,6 +2233,7 @@ function openCanvasMenu(cx, cy) {
     { label: 'Paste', fn: () => paste(wx, wy), disabled: !clipboard },
     { label: 'Select all', fn: () => { setTool('select'); setSelection(page().objects.map(o => o.id)); } },
     { label: 'Chemistry calculator…', fn: () => openCalc() },
+    { label: 'Train my handwriting…', fn: openTraining },
     { label: phys.on ? 'Physics off' : 'Physics…', fn: () => physShow(!phys.on) },
     { label: 'Zoom to fit', fn: fitView });
   showMenu(cx, cy, items);
@@ -3576,6 +3693,9 @@ $('#selCtx').addEventListener('click', e => {
     const r = e.currentTarget.getBoundingClientRect(), sr = stage.getBoundingClientRect();
     const [sx, sy] = toScreen(b.x + b.w / 2, b.y);
     showMenu(r.left, r.bottom + 6, containerItems(one, sx + sr.left, sy + sr.top));
+  } else if (isBurner(one)) {
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 6, burnerItems(one));
   } else if (one.type === 'mol') enterChem(one, b.x - 1e6, b.y - 1e6);
   else if (one.type === 'text') {
     const items = textItems(one);

@@ -7,7 +7,8 @@
  *  3. a chemistry grammar picks the best reading: element symbols must exist (Cl not CI, Al not AI),
  *     digits after an element are counts, small raised + / − / digits are charges, (s) (l) (g) (aq) are states
  *  4. it learns: when a reading is corrected, the user's own strokes become extra templates
- * Exposes window.BoardInk = { recognize, learn, tokens, samples, setSamples }.
+ *  5. a small neural network (inknet.js), trained on thousands of random scribbles, weighs in on each character
+ * Exposes window.BoardInk = { recognize, split, learn, tokens, samples, setSamples, classify, useNet }.
  */
 (() => {
 'use strict';
@@ -205,6 +206,12 @@ function setSamples(raw) {
 }
 const samples = () => userRaw;
 
+const NET = window.BoardInkNet;
+let netOn = true, NET_W = 0.3, NET_CAP = 1.5, NET_OTHER = 0.1;
+// shapes that are the same when written: the network need not tell them apart (size and grammar do)
+const NET_SAME = { 0: ['O'], O: ['0'], 1: ['l', 'I'], l: ['1', 'I'], I: ['1', 'l'] };
+/** turn the network on or off (and, for tuning, set its weight and largest push) */
+function useNet(on, w, cap, other) { netOn = !!on; if (w != null) NET_W = w; if (cap != null) NET_CAP = cap; if (other != null) NET_OTHER = other; return netOn; }
 /** candidates for one character: [{ch, cost}] best first (cost 0 = best) */
 function classify(strokes) {
   const c = shapeOf(strokes);
@@ -217,6 +224,15 @@ function classify(strokes) {
   for (const { t } of keep) {
     const d = shapeDistance(c, t.shape) * (t.user ? 0.85 : t.seed ? 0.95 : 1);
     if (!(t.ch in best) || d < best[t.ch]) best[t.ch] = d;
+  }
+  // the neural network (inknet.js) has its say: characters it finds unlikely are pushed back,
+  // at most by NET_CAP, so the chemistry grammar can still overrule it
+  const probs = netOn && NET && NET.ready() ? NET.predict(strokes) : null;
+  if (probs) {
+    const pOf = ch => Math.max(probs.get(ch) || 0, ...(NET_SAME[ch] || []).map(c => probs.get(c) || 0));
+    let top = 0; for (const v of probs.values()) top = Math.max(top, v);
+    // shapes the network does not know (state symbols and other joined-up groups) count as fairly likely
+    for (const ch of Object.keys(best)) best[ch] += Math.min(NET_CAP, NET_W * Math.log((top + 1e-3) / ((probs.has(ch) ? pOf(ch) : NET_OTHER) + 1e-3)));
   }
   const out = [];
   const add = (ch, d) => { if (!out.some(o => o.ch === ch && o.d <= d)) out.push({ ch, d }); };
@@ -514,45 +530,59 @@ function recognize(strokes, opts) {
     let groups = splitChars(lineItems, lineH0);
     // the height of a capital: the tall characters, ignoring wide flat ones (arrows, minus)
     const tall = groups.filter(g => g.box.h > g.box.w * 0.6).map(g => g.box.h).sort((a, b) => b - a);
-    const ref = tall.length ? tall[Math.min(tall.length - 1, Math.floor(tall.length * 0.25))] : lineH0;
-    groups = splitChars(lineItems, ref);
-    const caps = groups.filter(g => g.box.h >= ref * 0.75 && g.box.h > g.box.w * 0.6);
-    const mid = caps.length ? median(caps.map(g => g.box.cy)) : median(groups.map(g => g.box.cy));
-    const top = caps.length ? median(caps.map(g => g.box.y0)) : mid - ref / 2;
-    const encode = g => {
-      const rel = g.box.h / ref, wide = g.box.w > ref * 0.9 && g.box.h < g.box.w * 0.6;
-      const flags = {
-        small: rel < 0.62 && !wide,
-        big: rel >= 0.72,
-        raised: rel < 0.75 && g.box.cy < mid - ref * 0.18 && g.box.y0 < top + ref * 0.2,
-        lowered: rel < 0.75 && g.box.cy > mid + ref * 0.1,
-        narrow: g.box.w < ref * 0.5,
+    const ref0 = tall.length ? tall[Math.min(tall.length - 1, Math.floor(tall.length * 0.25))] : lineH0;
+    // read the line with a given capital height
+    const attempt = ref => {
+      const groups = splitChars(lineItems, ref);
+      const caps = groups.filter(g => g.box.h >= ref * 0.75 && g.box.h > g.box.w * 0.6);
+      const mid = caps.length ? median(caps.map(g => g.box.cy)) : median(groups.map(g => g.box.cy));
+      const top = caps.length ? median(caps.map(g => g.box.y0)) : mid - ref / 2;
+      const encode = g => {
+        const rel = g.box.h / ref, wide = g.box.w > ref * 0.9 && g.box.h < g.box.w * 0.6;
+        const flags = {
+          small: rel < 0.62 && !wide,
+          big: rel >= 0.72,
+          raised: rel < 0.75 && g.box.cy < mid - ref * 0.18 && g.box.y0 < top + ref * 0.2,
+          lowered: rel < 0.75 && g.box.cy > mid + ref * 0.1,
+          narrow: g.box.w < ref * 0.5,
+        };
+        let cands = classify([].concat(...g.items.map(i => i.segs)));
+        // long flat marks: only an arrow / equals / minus
+        if (wide && g.box.w > ref * 1.3) cands = cands.filter(c => '→⇌=-'.includes(c.ch) || isStatePiece(c.ch)).concat(cands.length ? [] : [{ ch: '→', cost: 1 }]);
+        return { g, flags, cands };
       };
-      let cands = classify([].concat(...g.items.map(i => i.segs)));
-      // long flat marks: only an arrow / equals / minus
-      if (wide && g.box.w > ref * 1.3) cands = cands.filter(c => '→⇌=-'.includes(c.ch) || isStatePiece(c.ch)).concat(cands.length ? [] : [{ ch: '→', cost: 1 }]);
-      return { g, flags, cands };
-    };
-    const cache = new Map();
-    const slot = (i, n) => {
-      const k = i + ':' + n;
-      if (cache.has(k)) return cache.get(k);
-      let e = null;
-      if (n === 1) e = encode(groups[i]);
-      else {
-        const a = groups[i], b = groups[i + 1];
-        const gap = b.box.x0 - a.box.x1, w = Math.max(a.box.x1, b.box.x1) - a.box.x0;
-        if (gap < ref * 0.22 && w < ref * 1.25 && Math.min(a.box.h, b.box.h) > ref * 0.4) {
-          e = encode({ items: a.items.concat(b.items), box: union(a.box, b.box) });
-          e.cands = e.cands.filter(c => /[A-Za-z]/.test(c.ch));   // only letters come apart (an H whose bar misses)
-          e.mergeCost = Math.max(0, gap) / ref * 1.5 - 0.15;   // the closer the two parts, the likelier one character
+      const cache = new Map();
+      const slot = (i, n) => {
+        const k = i + ':' + n;
+        if (cache.has(k)) return cache.get(k);
+        let e = null;
+        if (n === 1) e = encode(groups[i]);
+        else {
+          const a = groups[i], b = groups[i + 1];
+          const gap = b.box.x0 - a.box.x1, w = Math.max(a.box.x1, b.box.x1) - a.box.x0;
+          if (gap < ref * 0.22 && w < ref * 1.25 && Math.min(a.box.h, b.box.h) > ref * 0.4) {
+            e = encode({ items: a.items.concat(b.items), box: union(a.box, b.box) });
+            e.cands = e.cands.filter(c => /[A-Za-z]/.test(c.ch));   // only letters come apart (an H whose bar misses)
+            e.mergeCost = Math.max(0, gap) / ref * 1.5 - 0.15;   // the closer the two parts, the likelier one character
+          }
         }
-      }
-      cache.set(k, e);
-      return e;
+        cache.set(k, e);
+        return e;
+      };
+      let res = null;
+      try { res = decode(groups.length, slot); } catch { res = null; }
+      return { ref, groups, slot, res, top };
     };
-    let res = null;
-    try { res = decode(groups.length, slot); } catch { res = null; }
+    // the capital height is the second tallest when there are a few tall characters (one may be written big);
+    // with a single capital (Fe³⁺, Mg²⁺) that would be a small letter, so the tallest is tried too and the
+    // reading that fits better wins
+    let A = attempt(ref0);
+    if (tall.length > 1 && tall.length <= 5 && tall[0] > ref0 * 1.3) {
+      const B = attempt(tall[0]);
+      if (B.res && (!A.res || B.res.cost < A.res.cost)) A = B;
+    }
+    const { ref, slot, res, top } = A;
+    groups = A.groups;
     const box = groups.reduce((b, g) => union(b, g.box), groups[0].box);
     if (opts && opts.debug) out.debug = (out.debug || []).concat([groups.map((g, i) => slot(i, 1))]);
     if (res) {
@@ -570,6 +600,20 @@ function recognize(strokes, opts) {
   return out;
 }
 
+/** the strokes split into characters, left to right, line after line: [[ref...] per character] */
+function split(strokes) {
+  const items = strokes.map(s => ({ s, segs: s.segs || (s.pts ? [s.pts] : []) })).filter(i => i.segs.some(g => g.length))
+    .map(i => ({ ...i, box: boxOfPts([].concat(...i.segs)) }));
+  if (!items.length) return [];
+  const out = [];
+  for (const lineItems of splitLines(items)) {
+    const lineH0 = Math.max(...lineItems.map(i => i.box.h));
+    const tall = splitChars(lineItems, lineH0).filter(g => g.box.h > g.box.w * 0.6).map(g => g.box.h).sort((a, b) => b - a);
+    const ref = tall.length ? tall[Math.min(tall.length - 1, Math.floor(tall.length * 0.25))] : lineH0;
+    for (const g of splitChars(lineItems, ref)) out.push(g.items.map(i => i.s.ref));
+  }
+  return out;
+}
 /** "2H2O(l) -> ..." as one token per written character: ['2','H','2','O','(','l',')','→', ...] */
 function tokens(text, wholeStates) {
   if (wholeStates) {   // ['N','a','Cl'...] with '(aq)' as one token
@@ -586,12 +630,12 @@ function tokens(text, wholeStates) {
  * learn from a correction: groups = strokes of each written character ([[ [x,y]... ]...] per group),
  * oldChars / newChars one per group. Returns how many samples were added.
  */
-function learn(groups, oldChars, newChars, max = 8) {
+function learn(groups, oldChars, newChars, max = 8, all = false) {
   if (!groups || groups.length !== newChars.length) return 0;
   let n = 0;
   groups.forEach((strokes, i) => {
     const ch = newChars[i];
-    if (!ch || ch === oldChars[i]) return;
+    if (!ch || (!all && ch === oldChars[i])) return;
     const key = CASE_PAIRS.has(ch.toUpperCase()) || ch === 'o' ? ch.toUpperCase() : ch;
     const list = userRaw[key] || (userRaw[key] = []);
     list.push(strokes.map(s => s.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10])));
@@ -602,5 +646,5 @@ function learn(groups, oldChars, newChars, max = 8) {
   return n;
 }
 
-window.BoardInk = { recognize, learn, tokens, samples, setSamples, classify, GLYPHS, _test: { step, finish, START, sizeCost } };
+window.BoardInk = { recognize, split, learn, tokens, samples, setSamples, classify, useNet, GLYPHS, SEED, _test: { step, finish, START, sizeCost } };
 })();

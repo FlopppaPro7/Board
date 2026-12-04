@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Board — handwriting training</title>
+<link rel="stylesheet" href="styles.css?v=1.10.0">
+<style>
+  html, body { overflow: auto; height: auto; min-height: 100%; }
+  body { display: block; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .tbar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--ui); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  .tbar .logo { font-weight: 700; font-size: 1.25em; }
+  .tbar .sub { color: var(--muted); }
+  .tbar a.btn { text-decoration: none; display: inline-flex; align-items: center; margin-left: auto; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; padding: 14px; max-width: 1180px; margin: 0 auto; }
+  @media (max-width: 860px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--ui); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 1.05em; }
+  .modes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .prompt { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
+  .prompt .say { color: var(--muted); font-size: 1.1em; }
+  #prompt { font: 600 44px/1.15 "Cambria Math", Cambria, Georgia, serif; letter-spacing: 1px; }
+  #hint { color: var(--muted); min-height: 1.3em; margin-bottom: 8px; }
+  .pad { position: relative; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+  #pad { display: block; width: 100%; height: 280px; touch-action: none; cursor: crosshair; }
+  .pad .ghost { position: absolute; left: 14px; top: 10px; color: #c3c9d0; pointer-events: none; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .row .grow { flex: 1; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 0 18px; }
+  .btn.primary:hover { background: #1864ab; }
+  #result { margin-top: 12px; min-height: 64px; padding: 10px 12px; border-radius: 8px; background: var(--ui2); }
+  #result.ok { background: #ebfbee; } #result.bad { background: #fff5f5; }
+  #result .read { font: 600 22px/1.3 "Cambria Math", Cambria, Georgia, serif; }
+  #result .note { color: var(--muted); margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; padding: 2px 7px; border: 1px solid var(--line); background: #fff; font: 15px/1.4 "Cambria Math", Cambria, Georgia, serif; }
+  .chip.ok { border-color: #8ce99a; background: #ebfbee; } .chip.bad { border-color: #ffa8a8; background: #fff5f5; }
+  .chip small { font: 11px/1 system-ui, sans-serif; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .stat { background: var(--ui2); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 1.5em; }
+  .stat span { color: var(--muted); font-size: 0.92em; }
+  #spark { width: 100%; height: 38px; display: block; margin: 4px 0 10px; }
+  .muted { color: var(--muted); }
+  .bar { height: 8px; border-radius: 4px; background: var(--ui2); overflow: hidden; margin: 8px 0 4px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.15s; }
+  #trainLog { font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--muted); min-height: 1.4em; white-space: pre-wrap; }
+  .side .card + .card { margin-top: 14px; }
+  .btn.wide { width: 100%; justify-content: center; margin-top: 6px; }
+  details { margin-top: 10px; } summary { cursor: pointer; color: var(--muted); }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #212529; color: #fff; padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  #toast.on { opacity: 0.94; }
+</style>
+</head>
+<body>
+<header class="tbar">
+  <span class="logo">Board</span>
+  <span class="sub">Handwriting training</span>
+  <a class="btn" href="index.html">← Back to the board</a>
+</header>
+<main class="wrap">
+  <section class="card">
+    <div class="modes" id="modes">
+      <button class="btn small on" data-mode="mixed">Mixed</button>
+      <button class="btn small" data-mode="random">Letters &amp; numbers</button>
+      <button class="btn small" data-mode="formula">Formulas</button>
+      <button class="btn small" data-mode="ion">Ions</button>
+      <button class="btn small" data-mode="state">States</button>
+      <button class="btn small" data-mode="equation">Equations</button>
+      <button class="btn small" data-mode="weak">My hardest</button>
+    </div>
+    <div class="prompt"><span class="say">Write</span><span id="prompt">…</span></div>
+    <div id="hint"></div>
+    <div class="pad"><canvas id="pad"></canvas><span class="ghost" id="ghost">write here with your finger, pen or mouse</span></div>
+    <div class="row">
+      <button class="btn" id="undo" title="Take back the last stroke (Ctrl+Z)">Undo stroke</button>
+      <button class="btn" id="clear" title="Clear the pad (Esc)">Clear</button>
+      <span class="grow"></span>
+      <button class="btn" id="skip" title="Another one">Skip</button>
+      <button class="btn primary" id="done" title="Check it and learn (Enter)">Done ✓</button>
+    </div>
+    <div id="result"><span class="muted">Each thing you write teaches Board how <b>you</b> write: your strokes become examples the reader compares with, and the neural network can be trained on them.</span></div>
+  </section>
+  <aside class="side">
+    <div class="card">
+      <h2>How well it reads you</h2>
+      <div class="stats">
+        <div class="stat"><b id="sAcc">–</b><span>right, last 20</span></div>
+        <div class="stat"><b id="sDone">0</b><span>written</span></div>
+        <div class="stat"><b id="sSamples">0</b><span>character samples</span></div>
+        <div class="stat"><b id="sChars">0</b><span>different characters</span></div>
+      </div>
+      <canvas id="spark" title="right (up) or wrong (down), oldest on the left"></canvas>
+      <div class="muted">Often misread</div>
+      <div class="chips" id="weak"><span class="muted">nothing yet</span></div>
+    </div>
+    <div class="card">
+      <h2>Neural network</h2>
+      <div id="netInfo" class="muted"></div>
+      <div class="bar"><i id="trainBar"></i></div>
+      <div id="trainLog"></div>
+      <button class="btn wide primary" id="train">Train on my writing</button>
+      <button class="btn wide" id="netReset">Back to the built-in network</button>
+      <details>
+        <summary>Forget everything</summary>
+        <p class="muted">Removes your handwriting samples, the trained network and these scores from this device.</p>
+        <button class="btn wide danger" id="forget">Forget my handwriting</button>
+      </details>
+    </div>
+  </aside>
+</main>
+<div id="toast"></div>
+<script src="chem.js?v=1.10.0"></script>
+<script src="molecule.js?v=1.10.0"></script>
+<script src="inknet-weights.js?v=1.10.0"></script>
+<script src="inknet.js?v=1.10.0"></script>
+<script src="ink.js?v=1.10.0"></script>
+<script src="train.js?v=1.10.0"></script>
+</body>
+</html>
