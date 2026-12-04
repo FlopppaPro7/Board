@@ -28,6 +28,16 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   Coloured ions tint the liquid (Cu²⁺ blue), solids settle at the bottom, gases bubble. Hold the glassware for:
   put a substance in, what is inside, universal indicator (pH colour), pour out as molecules, empty.
   With the glassware selected, the formula buttons in the panel put that substance straight in.
+- **Reaction effects**: every mix plays out like the real thing, drawn simply. Drops splash in and crystals sink and
+  dissolve. Colours swirl into the liquid (Cu²⁺ blue, indicator red/purple). CO₂ fizzes with a foamy head, and metals in
+  acid stream H₂ bubbles and shrink away. Precipitates cloud up and settle, and neutralisation and H₂SO₄ + water steam.
+  Sodium and potassium whizz round on the water with a yellow / lilac flame. H₂ + O₂ goes off with a flash, fireball, shock
+  ring and sparks, and the glass shakes. Magnesium burns dazzling white and sulfur blue. Iron throws sparks, NH₃ + HCl
+  makes white smoke, and H₂O₂ + MnO₂ foams out of the top (elephant's toothpaste). Zinc in copper sulfate gets a copper
+  coat. Sounds (fizz, pop, bang, whoosh) are made on the fly.
+  - **Flame test**: drop a formula like `NaCl`, `KCl`, `CuCl2`, `SrCl2` on a Bunsen burner to colour its flame.
+  - Hold the glassware → **Play the reaction again ▶**. Effects and Sound can be turned off in the Lab stamps panel or that
+    menu. Reduced-motion settings skip the flash and shake.
 - **Handwriting → text**: write an equation with the pen, then box it with the Molecule tool (or select the strokes and press
   **To text**). It becomes formula text: `C3H8 + O2 -> CO2 + H2O`, `H3PO4(aq) + H2O(l) ⇌ H2PO4⁻(aq) + H3O⁺(aq)`.
   It reads letters, numbers, subscripts, raised charges (`Fe³⁺`, `e⁻`), + → ⇌ ↑ ↓, brackets and the state symbols

@@ -2,7 +2,7 @@
 /* Board reactions: what happens when substances are mixed in a beaker / flask / test tube.
    Contents are a list of species { key, label, state } where label is chemistry text ("CH3COO^-")
    and key is the same for any way of writing it (C2H3O2^-). Works qualitatively (no amounts).
-   Exposes window.BoardReact = { mix, describe, species, ... }. */
+   Exposes window.BoardReact = { mix, colorOf, describe, species, ... }. */
 (() => {
 const M = window.BoardMol;
 const keyOf = label => M.speciesInfo(label).key;
@@ -235,7 +235,7 @@ function genericReactions(cur, fresh, has) {
 /** contents: [{key,label,state}], added: same. Returns { contents, steps:[text], notes:[text], gas, solid, tint } */
 function mix(contents, added) {
   const cur = contents.map(s => ({ ...s }));
-  const fresh = new Set(), producedBy = new Map(), used = new Set(), steps = [], notes = [];
+  const fresh = new Set(), producedBy = new Map(), used = new Set(), steps = [], notes = [], events = [];
   let gas = false;
   const has = k => cur.some(s => s.key === k);
   const wasWet = has(K.H2O);
@@ -271,9 +271,10 @@ function mix(contents, added) {
       fresh.add(p.key); producedBy.set(p.key, r.id);
     }
     steps.push(r.text);
+    events.push({ id: r.id, text: r.text, note: r.note, r: r.r.map(t => ({ label: t.label, state: t.state })), p: r.p.map(t => ({ label: t.label, state: t.state })) });
     if (r.note && !notes.includes(r.note)) notes.push(r.note);
   }
-  return { contents: cur, steps, notes, gas, ...look(cur) };
+  return { contents: cur, steps, notes, events, gas, ...look(cur) };
 }
 /** colour of the liquid and of anything solid at the bottom */
 function look(cur) {
@@ -285,6 +286,8 @@ function look(cur) {
   }
   return { tint, solid, water };
 }
+/** colours we know for a substance: as a solid, and the colour it gives water */
+function colorOf(label) { let k; try { k = keyOf(label); } catch { return {}; } return { solid: SOLID_KEYS[k] || null, tint: TINT_KEYS[k] || null }; }
 /** universal indicator colour for these contents */
 function indicator(cur) {
   const k = new Set(cur.map(s => s.key));
@@ -445,5 +448,5 @@ function netIonic(text) {
   return { full, net: show(l2, r2), spectators: spect, text: t };
 }
 
-window.BoardReact = { mix, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf, netIonic };
+window.BoardReact = { mix, colorOf, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf, netIonic };
 })();

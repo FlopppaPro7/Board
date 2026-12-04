@@ -145,8 +145,10 @@ function roundBody(c) {
 }
 const STAMP_ORDER = ['beaker', 'flask', 'roundflask', 'testtube', 'cylinder', 'funnel', 'burner', 'burette', 'thermometer', 'stand', 'tripod', 'dish'];
 
-/** Draw a stamp object { kind, x1,y1,x2,y2, rot, color, size, fill, liquid } on context c. */
-function drawStamp(c, o) {
+/** Draw a stamp object { kind, x1,y1,x2,y2, rot, color, size, fill, liquid } on context c.
+    hook(c, layer, w, h, S, o), if given, draws extra effects in the stamp's own frame (centre at 0,0):
+    layer 'in' is clipped to the inside of the glass, layer 'out' comes last. */
+function drawStamp(c, o, hook) {
   const S = STAMPS[o.kind] || STAMPS.beaker;
   const x = Math.min(o.x1, o.x2), y = Math.min(o.y1, o.y2), w = Math.abs(o.x2 - o.x1), h = Math.abs(o.y2 - o.y1);
   if (w < 0.5 || h < 0.5) return;
@@ -178,6 +180,7 @@ function drawStamp(c, o) {
     }
     c.restore();
   }
+  if (hook && S.body) { path(S.body); c.save(); c.clip(); hook(c, 'in', w, h, S, o); c.restore(); }
   if (o.drip) {   // a drop falling from a burette tip
     c.fillStyle = o.liquid || '#4dabf7'; c.globalAlpha = 0.9;
     c.beginPath(); c.ellipse(0, h / 2 + h * 0.035, Math.max(1.5, w * 0.09), Math.max(2, h * 0.016), 0, 0, Math.PI * 2); c.fill();
@@ -195,6 +198,7 @@ function drawStamp(c, o) {
     c.textAlign = 'center'; c.textBaseline = 'top';
     c.fillText(formatChem(t), 0, h / 2 + fs * 0.35);
   }
+  if (hook) hook(c, 'out', w, h, S, o);
   c.restore();
 }
 /** height of the contents label under a stamp (so things placed below it don't overlap) */

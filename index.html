@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.7.0">
+<link rel="stylesheet" href="styles.css?v=1.8.0">
 </head>
 <body>
 <header id="topbar">
@@ -82,6 +82,11 @@
       <div class="label">Lab stamps <span class="tiny">tap one, then tap the board</span></div>
       <div id="stampGrid"></div>
       <button class="btn small wide calcOpen" data-calc="titration" title="Burette + flask + indicator, with the pH curve drawn as you add">Titration…</button>
+      <div class="label">Reactions <span class="tiny">drop formulas in glassware · salts on a burner</span></div>
+      <div class="seg">
+        <button class="btn small" id="fxOn" title="Colour swirls, fizz, smoke, flames and bangs when things react">Effects</button>
+        <button class="btn small" id="fxSound" title="Fizz, pop and bang sounds">Sound</button>
+      </div>
     </div>
     <div id="molPanel">
       <div class="label">Molecules</div>
@@ -280,12 +285,13 @@
   <div id="physSel"></div>
 </div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.7.0"></script>
-<script src="molecule.js?v=1.7.0"></script>
-<script src="ink.js?v=1.7.0"></script>
-<script src="react.js?v=1.7.0"></script>
-<script src="calc.js?v=1.7.0"></script>
-<script src="physics.js?v=1.7.0"></script>
-<script src="app.js?v=1.7.0"></script>
+<script src="chem.js?v=1.8.0"></script>
+<script src="molecule.js?v=1.8.0"></script>
+<script src="ink.js?v=1.8.0"></script>
+<script src="react.js?v=1.8.0"></script>
+<script src="calc.js?v=1.8.0"></script>
+<script src="physics.js?v=1.8.0"></script>
+<script src="fx.js?v=1.8.0"></script>
+<script src="app.js?v=1.8.0"></script>
 </body>
 </html>
