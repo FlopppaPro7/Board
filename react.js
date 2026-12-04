@@ -73,6 +73,10 @@ const SOLID_COLOR = {
   'Al(OH)3': '#f8f9fa', 'Zn(OH)2': '#f8f9fa', 'Ni(OH)2': '#69db7c', CuCO3: '#38d9a9', Cu: '#c26b2e', Ag: '#adb5bd', Fe: '#5c5f66',
   Zn: '#adb5bd', Mg: '#ced4da', Pb: '#5c5f66', MgO: '#f8f9fa', CuO: '#212529', Fe2O3: '#a0522d', FeS: '#343a40', S: '#ffe066',
   C: '#212529', NH4Cl: '#f8f9fa', MnO2: '#343a40', CaO: '#f8f9fa', Na2O: '#f8f9fa', NaCl: '#f8f9fa',
+  // dry crystals and what heating leaves behind
+  'CuSO4.5H2O': '#4dabf7', CuSO4: '#f1f3f5', KMnO4: '#862e9c', K2MnO4: '#2b8a3e', I2: '#495057', PbO: '#f59f00', ZnO: '#f8f9fa',
+  C12H22O11: '#f8f9fa', 'Cu(NO3)2': '#339af0', 'Pb(NO3)2': '#f8f9fa', FeSO4: '#c0eb75', 'Fe(NO3)3': '#e8a33d', NiSO4: '#69db7c',
+  CoCl2: '#4dabf7', 'CoCl2.6H2O': '#e64980', K2Cr2O7: '#fd7e14', K2CrO4: '#fcc419', PbCO3: '#f8f9fa', ZnCO3: '#f8f9fa', MgCO3: '#f8f9fa',
 };
 const TINT = { 'Cu^2+': '#4dabf7', 'Fe^2+': '#a9e34b', 'Fe^3+': '#e8a33d', 'Ni^2+': '#69db7c', 'Co^2+': '#f783ac', 'Cr^3+': '#5c940d',
   'MnO4^-': '#9c36b5', 'Cr2O7^2-': '#fd7e14', 'CrO4^2-': '#fcc419', I2: '#a0522d', Br2: '#e8590c' };
@@ -91,6 +95,80 @@ const RX = TABLE.map(([eq, note, flag], id) => {
   const [l, r] = eq.split(/\s*(?:<=>|->)\s*/), eqm = eq.includes('<=>');
   return { id: 't' + id, text: eq, note, eq: eqm, dry: flag === 'dry', r: parseSide(l), p: parseSide(r) };
 });
+
+// ------------------------------------------------------------ heating (a Bunsen burner under the glass)
+// [equation, note, lowest temperature °C, 'any' = also happens in water (otherwise only dry / solid)]
+const HEAT = [
+  ['2H2O2 -> 2H2O + O2(g)', 'Heat speeds up hydrogen peroxide breaking down into water + oxygen', 60, 'any'],
+  ['Cu(OH)2 -> CuO + H2O', 'Blue copper hydroxide turns into black copper oxide', 90, 'any'],
+  ['2NaHCO3 -> Na2CO3 + H2O + CO2(g)', 'Baking soda breaks down when heated: the CO₂ is what makes cakes rise', 110],
+  ['CuSO4.5H2O -> CuSO4 + 5H2O', 'Blue hydrated copper sulfate turns white as its water is driven off', 110],
+  ['I2 -> I2(g)', 'Iodine sublimes: the solid turns straight into purple vapour', 110],
+  ['2Fe(OH)3 -> Fe2O3 + 3H2O', 'Iron(III) hydroxide turns into red-brown iron oxide', 150],
+  ['2Cu(NO3)2 -> 2CuO + 4NO2(g) + O2(g)', 'Blue crystals turn black (CuO) and brown NO₂ gas comes off', 170],
+  ['C12H22O11 -> 12C + 11H2O', 'Sugar chars: water is driven off and black carbon is left', 190],
+  ['CuCO3 -> CuO + CO2(g)', 'Green copper carbonate turns black (CuO) and gives off CO₂', 200],
+  ['2KMnO4 -> K2MnO4 + MnO2 + O2(g)', 'Purple crystals crackle and give off oxygen (relights a glowing splint)', 220],
+  ['ZnCO3 -> ZnO + CO2(g)', 'Zinc carbonate breaks down into zinc oxide + CO₂', 250],
+  ['PbCO3 -> PbO + CO2(g)', 'Lead carbonate breaks down into yellow lead oxide + CO₂', 250],
+  ['2KClO3 -> 2KCl + 3O2(g)', 'Potassium chlorate melts and gives off oxygen', 300],
+  ['2Pb(NO3)2 -> 2PbO + 4NO2(g) + O2(g)', 'Lead nitrate crackles: brown NO₂ gas, yellow PbO left', 300],
+  ['NH4Cl -> NH3(g) + HCl(g)', 'Ammonium chloride splits into NH₃ + HCl gases (they turn back into white smoke where it is cooler)', 300],
+  ['Mg(OH)2 -> MgO + H2O', 'Magnesium hydroxide breaks down into magnesium oxide + water', 300],
+  ['2KNO3 -> 2KNO2 + O2(g)', 'Potassium nitrate melts and gives off oxygen', 350],
+  ['2NaNO3 -> 2NaNO2 + O2(g)', 'Sodium nitrate melts and gives off oxygen', 350],
+  ['MgCO3 -> MgO + CO2(g)', 'Magnesium carbonate breaks down into magnesium oxide + CO₂', 350],
+  ['CaCO3 -> CaO + CO2(g)', 'Limestone needs strong heat: it breaks down into quicklime + CO₂', 400],
+];
+const HX = HEAT.map(([eq, note, min, where], i) => {
+  const [l, r] = eq.split(/\s*->\s*/);
+  return { id: 'h' + i, text: l + ' —Δ→ ' + r, note, min, any: where === 'any', r: parseSide(l), p: parseSide(r) };
+});
+const p2 = (t, wet) => (t.key === K.H2O && !wet ? 'g' : t.state);
+/** what heating does: the first reaction that this temperature reaches, or null */
+function heat(contents, T, wet) {
+  const cur = contents.map(s => ({ ...s }));
+  const has = k => cur.some(s => s.key === k);
+  const r = HX.find(x => T >= x.min && (x.any || !wet) && x.r.every(t => has(t.key)));
+  if (!r) return null;
+  for (const t of r.r) { const i = cur.findIndex(s => s.key === t.key); if (i >= 0 && t.key !== K.H2O) cur.splice(i, 1); }
+  let gas = false;
+  for (const p of r.p) {
+    if (p.state === 'g' || (p.key === K.H2O && !wet)) { gas = true; continue; }   // gases and steam leave the tube
+    if (has(p.key)) continue;
+    let st = 's';
+    if (wet) { try { st = species(p.label).state; } catch { st = ''; } }
+    cur.push({ key: p.key, label: p.label, state: st });
+  }
+  const ev = { id: r.id, text: r.text, note: r.note, r: r.r.map(t => ({ label: t.label, state: t.state })), p: r.p.map(t => ({ label: t.label, state: p2(t, wet) })) };
+  return { contents: cur, steps: [r.text], notes: [r.note], events: [ev], gas, ...look(cur) };
+}
+const VOLATILE = new Set(['HCl', 'HBr', 'HI', 'HNO3', 'HF', 'HCN', 'CH3COOH', 'HCOOH', 'NH3', 'CO2', 'Cl2', 'Br2', 'SO2', 'H2S', 'H2CO3', 'HClO',
+  'C2H5OH', 'CH3OH', 'H2O2', 'O2', 'H2', 'N2'].map(l => M.speciesInfo(l).key));
+const HYDRATE = { CuSO4: 'CuSO4.5H2O', CoCl2: 'CoCl2.6H2O' };
+/** boiled dry: water and anything volatile goes, ions left behind pair up into salt crystals */
+function dryUp(contents) {
+  const left = [], gone = [], made = [], ionsHere = [];
+  for (const s of contents) {
+    if (s.key === K.H2O) continue;
+    if (VOLATILE.has(s.key)) { gone.push(s.label); continue; }
+    const io = ionOf(s);
+    if (io) { ionsHere.push(io); continue; }
+    if (!left.some(x => x.key === s.key)) left.push({ ...s, state: 's' });
+  }
+  const cats = ionsHere.filter(x => x.charge > 0 && x.key !== K.H3O);
+  const ans = ionsHere.filter(x => x.charge < 0).sort((a, b) => (a.key === K.OH) - (b.key === K.OH));   // OH⁻ last
+  cats.forEach((c, i) => {
+    if (!ans.length) return;
+    const f0 = saltOf(c, ans[i % ans.length]).formula, f = HYDRATE[f0] || f0;   // copper sulfate crystallises blue, with its water
+    if (made.includes(f)) return;
+    made.push(f);
+    let sp; try { sp = species(f); } catch { sp = { key: keyOf(f), label: f }; }
+    if (!left.some(x => x.key === sp.key)) left.push({ key: sp.key, label: sp.label, state: 's' });
+  });
+  if (ionsHere.some(x => x.key === K.H3O) && !cats.length) gone.push('the acid');
+  return { contents: left, made, gone };
+}
 
 // ------------------------------------------------------------ helpers
 /** what kind of thing is this label: its key, ions if ionic, metal atom etc. */
@@ -282,9 +360,20 @@ function look(cur) {
   let tint = null, solid = null;
   for (const s of cur) {
     if (TINT_KEYS[s.key] && !tint) tint = TINT_KEYS[s.key];
-    if (water && s.state === 's' && !solid) solid = SOLID_KEYS[s.key] || '#e9ecef';
+    if (solid) continue;
+    if (water ? s.state === 's' : dryish(s)) solid = solidColor(s);
   }
   return { tint, solid, water };
+}
+/** without water: is it a solid lying in the glass (crystals, metal, powder)? */
+function dryish(s) {
+  if (s.state === 's' || SOLID_KEYS[s.key]) return true;
+  return !M.speciesInfo(s.label).charge && !!safeIons(s.label);
+}
+function solidColor(s) {
+  if (SOLID_KEYS[s.key]) return SOLID_KEYS[s.key];
+  const io = safeIons(s.label);
+  return (io && io.map(x => TINT_KEYS[keyOf(x.label)]).find(Boolean)) || '#e9ecef';
 }
 /** colours we know for a substance: as a solid, and the colour it gives water */
 function colorOf(label) { let k; try { k = keyOf(label); } catch { return {}; } return { solid: SOLID_KEYS[k] || null, tint: TINT_KEYS[k] || null }; }
@@ -448,5 +537,5 @@ function netIonic(text) {
   return { full, net: show(l2, r2), spectators: spect, text: t };
 }
 
-window.BoardReact = { mix, colorOf, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf, netIonic };
+window.BoardReact = { mix, heat, dryUp, HEAT, colorOf, species, indicator, describe, look, keyOf, TABLE, balance, addStates, stateOf, netIonic };
 })();

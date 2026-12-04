@@ -36,6 +36,17 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   makes white smoke, and H₂O₂ + MnO₂ foams out of the top (elephant's toothpaste). Zinc in copper sulfate gets a copper
   coat. Sounds (fizz, pop, bang, whoosh) are made on the fly.
   - **Flame test**: drop a formula like `NaCl`, `KCl`, `CuCl2`, `SrCl2` on a Bunsen burner to colour its flame.
+- **Heating with the Bunsen burner**: put glassware just above a lit burner (on a tripod, or a test tube held at the
+  flame's tip) and it heats up.
+  - **Water**: shimmering streaks and tiny bubbles appear, then a rolling boil with steam at 100 °C. The level drops as
+    it boils away, and when it is dry the salts are left as crystals (salt water → NaCl, copper sulfate → blue CuSO₄·5H₂O).
+  - **Dry solids** keep getting hotter and break down at their own temperature. Baking soda gives off CO₂ and steam. Blue
+    CuSO₄·5H₂O turns white, and green CuCO₃ turns black. KMnO₄ crackles out oxygen, and nitrates give brown NO₂. Iodine
+    sublimes into purple vapour, NH₄Cl turns into white smoke, sugar chars black and limestone needs strong heat. Each
+    one writes its equation (`2NaHCO3 —Δ→ Na2CO3 + H2O + CO2(g)`).
+  - **Thermometer**: stand one in the glass to read the temperature. Off the heat, things cool back down.
+  - **Burner menu**: hold the burner to light it, turn it off, or switch between the hot blue flame and the gentle
+    yellow one (air hole shut).
   - Hold the glassware → **Play the reaction again ▶**. Effects and Sound can be turned off in the Lab stamps panel or that
     menu. Reduced-motion settings skip the flash and shake.
 - **Handwriting → text**: write an equation with the pen, then box it with the Molecule tool (or select the strokes and press
