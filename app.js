@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -49,7 +49,14 @@ let color = /^#[0-9a-f]{6}$/i.test(prefs.color || '') ? prefs.color : '#1e1e1e';
 const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32, stamp: 2.5, mol: 28 }, prefs.toolSize || {});
 let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'none';
 let formulaOn = prefs.formula !== false;   // Formula text on by default
-let scaleFree = prefs.scaleFree === true, scaleSnap = prefs.scaleSnap !== false;   // corner handles: stretch freely / click to round
+let scaleFree = prefs.scaleFree === true, scaleSnap = prefs.scaleSnap !== false;
+// snap to a grid: steps of this many squares (1 square = 1 m = 50 px, like the physics scale); 0 = off; Alt drags freely
+let gridStep = [1, 0.5, 0.25, 0.1].includes(prefs.gridStep) ? prefs.gridStep : 0;
+const GRID_PX = 50;
+const gridOn = e => gridStep > 0 && !(e && e.altKey);
+const snapG = v => { const s = gridStep * GRID_PX; return Math.round(v / s) * s; };
+const snapLen = v => { const s = gridStep * GRID_PX; return Math.max(s, Math.round(Math.abs(v) / s) * s) * (v < 0 ? -1 : 1); };
+const unionBoxOf = list => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const o of list) { const b = boxOf(o); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); } return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; };   // corner handles: stretch freely / click to round
 let mathText = prefs.mathText === true;      // or Math text (stacked fractions, powers)
 let stampKind = Chem.STAMPS[prefs.stampKind] ? prefs.stampKind : 'beaker';
 let molStyle = ['letters', 'colors', 'balls'].includes(prefs.molStyle) ? prefs.molStyle : 'letters';
@@ -74,7 +81,7 @@ const addons = Object.assign({ chem: false, chemplus: false, phys: false, physpl
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      formula: formulaOn, mathText, scaleFree, scaleSnap, stampKind, molStyle, molLP, molElemMode, addons, addonsHint: true, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
+      formula: formulaOn, mathText, scaleFree, scaleSnap, gridStep, stampKind, molStyle, molLP, molElemMode, addons, addonsHint: true, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -331,7 +338,7 @@ function isDark(hex) {
 }
 function drawPattern(c, p, v, w, h) {
   if (p.pattern === 'none') return;
-  let step = 24;
+  let step = 25;   // half a grid square, so dots and lines sit on the snap grid
   while (step * v.z < 12) step *= 2;
   const s = step * v.z;
   const ox = ((v.px % s) + s) % s, oy = ((v.py % s) + s) % s;
@@ -346,6 +353,22 @@ function drawPattern(c, p, v, w, h) {
     for (let y = oy; y < h; y += s) { c.moveTo(0, Math.round(y) + 0.5); c.lineTo(w, Math.round(y) + 0.5); }
     c.stroke();
   }
+}
+/** while snapping: the grid it snaps to, faint, with whole squares (1 m) a little darker */
+function drawSnapGrid(c, v) {
+  let s = gridStep * GRID_PX * v.z;
+  while (s < 7) s *= 2;
+  const big = GRID_PX * v.z;
+  c.save(); c.lineWidth = 1;
+  for (const [step, a] of [[s, 0.13], [big >= 7 ? big : 0, 0.28]]) {
+    if (!step) continue;
+    c.strokeStyle = `rgba(25,113,194,${a})`; c.beginPath();
+    const ox = ((v.px % step) + step) % step, oy = ((v.py % step) + step) % step;
+    for (let x = ox; x < W; x += step) { c.moveTo(Math.round(x) + 0.5, 0); c.lineTo(Math.round(x) + 0.5, H); }
+    for (let y = oy; y < H; y += step) { c.moveTo(0, Math.round(y) + 0.5); c.lineTo(W, Math.round(y) + 0.5); }
+    c.stroke();
+  }
+  c.restore();
 }
 function drawObj(c, o) {
   c.save();
@@ -436,6 +459,7 @@ function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = p.bg; ctx.fillRect(0, 0, W, H);
   drawPattern(ctx, p, v, W, H);
+  if (gridStep > 0 && drag && (drag.mode === 'hscale' || drag.mode === 'shape' || (drag.mode === 'move' && drag.started))) drawSnapGrid(ctx, v);
   ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.px, dpr * v.py);
   for (const o of p.objects) if (isBurner(o) && !phys.hidden.has(o.id)) drawObj(ctx, o);   // burners first: their flame goes under the glass
   for (const o of p.objects) if (o !== editingObj && !isBurner(o) && !phys.hidden.has(o.id)) drawObj(ctx, o);
@@ -696,7 +720,8 @@ canvas.addEventListener('pointerdown', e => {
       eraseAt(wx, wy, wx, wy);
       break;
     case 'line': case 'arrow': case 'rect': case 'ellipse':
-      drawing = { id: uid(), type: tool, x1: wx, y1: wy, x2: wx, y2: wy, color, size: toolSize[tool] };
+      { const [gx, gy] = gridOn(e) ? [snapG(wx), snapG(wy)] : [wx, wy];
+        drawing = { id: uid(), type: tool, x1: gx, y1: gy, x2: gx, y2: gy, color, size: toolSize[tool] }; }
       if (tool === 'rect' || tool === 'ellipse') { drawing.fill = fillMode; drawing.rot = 0; }
       drag = { mode: 'shape', sx, sy };
       break;
@@ -740,7 +765,7 @@ canvas.addEventListener('pointerdown', e => {
         const list = selectedObjs(), b = hd.h.b;
         if (hd.kind === 'hscale') {
           const cs = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
-          drag = { mode: 'hscale', origs: captureOrigs(list), pushed: false, sx, sy, anchor: cs[(hd.i + 2) % 4], corner: cs[hd.i] };
+          drag = { mode: 'hscale', origs: captureOrigs(list), pushed: false, sx, sy, anchor: cs[(hd.i + 2) % 4], corner: cs[hd.i], ci: hd.i };
         } else {
           drag = { mode: 'hrotate', origs: captureOrigs(list), pushed: false, sx, sy, cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, a0: Math.atan2(wy - (b.y0 + b.y1) / 2, wx - (b.x0 + b.x1) / 2) };
         }
@@ -815,9 +840,12 @@ canvas.addEventListener('pointermove', e => {
         const dx = x2 - drawing.x1, dy = y2 - drawing.y1;
         if (tool === 'rect' || tool === 'ellipse') { const m = Math.max(Math.abs(dx), Math.abs(dy)); x2 = drawing.x1 + Math.sign(dx || 1) * m; y2 = drawing.y1 + Math.sign(dy || 1) * m; }
         else { const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dx, dy); x2 = drawing.x1 + Math.cos(a) * L; y2 = drawing.y1 + Math.sin(a) * L; }
-      } else if (scaleSnap && (tool === 'rect' || tool === 'ellipse')) {   // nearly round: click to a circle (square)
-        const dx = x2 - drawing.x1, dy = y2 - drawing.y1, a = Math.abs(dx), b = Math.abs(dy);
-        if (Math.max(a, b) > 8 && Math.abs(a - b) < 0.07 * Math.max(a, b)) { const m = (a + b) / 2; x2 = drawing.x1 + Math.sign(dx || 1) * m; y2 = drawing.y1 + Math.sign(dy || 1) * m; }
+      } else {
+        if (gridOn(e)) { x2 = snapG(x2); y2 = snapG(y2); }   // corners on the grid
+        if (scaleSnap && (tool === 'rect' || tool === 'ellipse')) {   // nearly round: click to a circle (square)
+          const dx = x2 - drawing.x1, dy = y2 - drawing.y1, a = Math.abs(dx), b = Math.abs(dy);
+          if (Math.max(a, b) > 8 && Math.abs(a - b) < 0.07 * Math.max(a, b)) { const m = gridOn(e) ? Math.max(a, b) : (a + b) / 2; x2 = drawing.x1 + Math.sign(dx || 1) * m; y2 = drawing.y1 + Math.sign(dy || 1) * m; }
+        }
       }
       drawing.x2 = x2; drawing.y2 = y2; requestRender(); break;
     }
@@ -827,14 +855,21 @@ canvas.addEventListener('pointermove', e => {
       resetOrigs(drag.origs);
       let dx = mouse.wx - drag.wx, dy = mouse.wy - drag.wy;
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      if (gridOn(e)) {   // the picked things' top-left corner lands on the grid
+        const B = drag.gb || (drag.gb = unionBoxOf(drag.origs.map(([, c]) => c)));
+        dx = snapG(B.x + dx) - B.x; dy = snapG(B.y + dy) - B.y;
+      }
       drag.origs.forEach(([o]) => translateObj(o, dx, dy));
       requestRender(); break;
     }
     case 'hscale': {
       if (!drag.pushed) { pushUndo(); drag.pushed = true; }
       resetOrigs(drag.origs);
-      const [ax, ay] = drag.anchor, [cx0, cy0] = drag.corner;
-      let fx, fy;
+      let [ax, ay] = drag.anchor, [cx0, cy0] = drag.corner, fx, fy;
+      if (gridOn(e)) {   // on the grid: turn about the shapes' own corner (not the frame round their lines), so it stays on the grid
+        const B = drag.gb || (drag.gb = unionBoxOf(drag.origs.map(([, c]) => c))), C = [[B.x, B.y], [B.x + B.w, B.y], [B.x + B.w, B.y + B.h], [B.x, B.y + B.h]];
+        [ax, ay] = C[(drag.ci + 2) % 4]; [cx0, cy0] = C[drag.ci];
+      }
       if (e.shiftKey !== scaleFree) {   // stretch (Shift swaps the Size setting)
         fx = Math.abs(cx0 - ax) > 1e-6 ? (mouse.wx - ax) / (cx0 - ax) : 1; fy = Math.abs(cy0 - ay) > 1e-6 ? (mouse.wy - ay) / (cy0 - ay) : 1;
         // nearly as wide as tall: click to a circle or square
@@ -848,6 +883,16 @@ canvas.addEventListener('pointermove', e => {
       else {
         const vx = cx0 - ax, vy = cy0 - ay, l2 = vx * vx + vy * vy;
         fx = fy = l2 > 1e-9 ? ((mouse.wx - ax) * vx + (mouse.wy - ay) * vy) / l2 : 1;
+      }
+      if (gridOn(e)) {   // sizes in whole grid steps
+        const B = drag.gb || (drag.gb = unionBoxOf(drag.origs.map(([, c]) => c)));
+        if (e.shiftKey !== scaleFree) {
+          if (B.w > 1 && Math.abs(cx0 - ax) > 1e-6) fx = snapLen(B.w * fx) / B.w;
+          if (B.h > 1 && Math.abs(cy0 - ay) > 1e-6) fy = snapLen(B.h * fy) / B.h;
+        } else {
+          const k = B.w >= B.h && B.w > 1 ? snapLen(B.w * fx) / B.w : B.h > 1 ? snapLen(B.h * fy) / B.h : fx;
+          fx = fy = k;
+        }
       }
       fx = Math.abs(fx) < 0.02 ? 0.02 * Math.sign(fx || 1) : fx;
       fy = Math.abs(fy) < 0.02 ? 0.02 * Math.sign(fy || 1) : fy;
@@ -2804,6 +2849,7 @@ function updateBgUI() {
   $('#bgSwatch').style.background = p.bg; $('#bgNow').style.background = p.bg; $('#bgPick').value = p.bg;
   $$('#bgSwatches .swatch').forEach(s => s.classList.toggle('on', s.dataset.c === p.bg));
   $$('[data-pattern]').forEach(b => b.classList.toggle('on', b.dataset.pattern === p.pattern));
+  gridUI();
 }
 function setBg(c) { pushUndo('bg'); page().bg = c; updateBgUI(); touch(); }
 (() => {
@@ -4242,6 +4288,7 @@ const evenable = o => (o.type === 'rect' || o.type === 'ellipse') && !o.rot;
 const sizable = o => o && o.x1 !== undefined && o.x2 !== undefined && !['line', 'arrow', 'joint'].includes(o.type);
 function sizeUI() {
   $$('#sizeMode [data-scale]').forEach(b => b.classList.toggle('on', (b.dataset.scale === 'free') === scaleFree));
+  gridUI();
   $('#sizeSnap').checked = scaleSnap;
   const sel = selectedObjs(), one = sel.length === 1 && sizable(sel[0]) ? sel[0] : null;
   $('#sizeOne').hidden = !one;
@@ -4258,8 +4305,8 @@ $('#selSize').addEventListener('click', () => {
   const pop = $('#sizePop');
   if (!pop.hidden) { pop.hidden = true; return; }
   hideMenus();
-  $('#sizeUnit').value = addons.phys && $('#sizeUnit').value === 'm' ? 'm' : 'px';
-  $('#sizeUnit').hidden = !addons.phys;
+  $('#sizeUnit').value = (addons.phys || gridStep) && $('#sizeUnit').value === 'm' ? 'm' : gridStep ? 'm' : 'px';
+  $('#sizeUnit').hidden = !addons.phys && !gridStep;
   pop.hidden = false; sizeUI();
   const r = $('#selSize').getBoundingClientRect(), pr = pop.getBoundingClientRect();
   pop.style.left = clamp(r.left + r.width / 2 - pr.width / 2, 4, innerWidth - pr.width - 4) + 'px';
@@ -4270,6 +4317,13 @@ $$('#sizeMode [data-scale]').forEach(b => b.addEventListener('click', () => {
   toast(scaleFree ? 'Stretch: drag a corner to pull it any way (Shift keeps the shape)' : 'Keep shape: corners keep its proportions (Shift stretches)', 3000);
 }));
 $('#sizeSnap').addEventListener('change', e => { scaleSnap = e.target.checked; savePrefs(); });
+function gridUI() { $$('[data-grid]').forEach(b => b.classList.toggle('on', +b.dataset.grid === gridStep)); }
+$$('[data-grid]').forEach(b => b.addEventListener('click', () => {
+  gridStep = +b.dataset.grid; savePrefs(); gridUI();
+  if (!$('#sizePop').hidden) { $('#sizeUnit').hidden = !addons.phys && !gridStep; if (gridStep) $('#sizeUnit').value = 'm'; sizeUI(); }
+  toast(gridStep ? `Snap to grid: steps of ${gridStep} square${gridStep === 1 ? '' : 's'} (${gridStep * GRID_PX} px) when you draw, move and resize · Alt drags freely` : 'Snap to grid is off', 3200);
+}));
+gridUI();
 $('#sizeUnit').addEventListener('change', sizeUI);
 function setSize(which, v) {
   const o = selectedObjs()[0];
