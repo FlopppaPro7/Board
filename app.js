@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -49,6 +49,7 @@ let color = /^#[0-9a-f]{6}$/i.test(prefs.color || '') ? prefs.color : '#1e1e1e';
 const toolSize = Object.assign({ pen: 4, eraser: 20, line: 3, arrow: 3, rect: 3, ellipse: 3, text: 32, stamp: 2.5, mol: 28 }, prefs.toolSize || {});
 let fillMode = ['none', 'light', 'solid'].includes(prefs.fill) ? prefs.fill : 'none';
 let formulaOn = prefs.formula !== false;   // Formula text on by default
+let scaleFree = prefs.scaleFree === true, scaleSnap = prefs.scaleSnap !== false;   // corner handles: stretch freely / click to round
 let mathText = prefs.mathText === true;      // or Math text (stacked fractions, powers)
 let stampKind = Chem.STAMPS[prefs.stampKind] ? prefs.stampKind : 'beaker';
 let molStyle = ['letters', 'colors', 'balls'].includes(prefs.molStyle) ? prefs.molStyle : 'letters';
@@ -60,6 +61,8 @@ const ADDONS = [
     icon: '<path d="M9 3h6 M10 3v6l-5 9.5A1.7 1.7 0 006.5 21h11a1.7 1.7 0 001.5-2.5L14 9V3 M7.5 15h9"/>' },
   { id: 'phys', name: 'Physics', desc: 'Press Play and your drawing falls, rolls, bounces and swings',
     icon: '<path d="M4 3h16 M12 3l4.2 11"/><circle cx="17" cy="16.6" r="3"/>' },
+  { id: 'physplus', name: 'Physics+', desc: 'Exact numbers for physics: mass in kg, pushes and starting speeds at any angle (0–359°), gravity any strength and any way, exact positions and angles, motors in rpm with torque and a start time, more graphs',
+    icon: '<path d="M4 20h16 M7 20V9 M7 9l10-5"/><path d="M14 4.5h3v3"/><circle cx="7" cy="9" r="1.6"/>' },
   { id: 'chemplus', name: 'Chem+', desc: 'High school to university chemistry: watch the atoms move in a reaction; gases (atm, kPa…), energy, equilibrium, rates and electrochemistry',
     icon: '<circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)"/>' },
   { id: 'math', name: 'Math notes', desc: 'Write math, select it and tap = Answer — units, fractions, powers and roots. Select P = 2 atm, V = 5 L, T = 300 K, PV = nRT and n = ? together to solve for n',
@@ -67,11 +70,11 @@ const ADDONS = [
   { id: 'ink', name: 'Handwriting to text', desc: 'Turn written formulas and words into text, and train it on your writing',
     icon: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 20h6"/>' },
 ];
-const addons = Object.assign({ chem: false, chemplus: false, phys: false, math: false, ink: false }, prefs.addons && typeof prefs.addons === 'object' ? prefs.addons : {});
+const addons = Object.assign({ chem: false, chemplus: false, phys: false, physplus: false, math: false, ink: false }, prefs.addons && typeof prefs.addons === 'object' ? prefs.addons : {});
 function savePrefs() {
   try {
     localStorage.setItem('board_prefs', JSON.stringify({ palette: paletteName, custom: customColors, color, toolSize, fill: fillMode,
-      formula: formulaOn, mathText, stampKind, molStyle, molLP, molElemMode, addons, addonsHint: true, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
+      formula: formulaOn, mathText, scaleFree, scaleSnap, stampKind, molStyle, molLP, molElemMode, addons, addonsHint: true, tv: tvMode, cube: cubePos, cubeTab, cubeSize, cubePinned, cubeWasOpen: tvMode && !document.getElementById('cubePanel').hidden }));
   } catch { /* storage blocked: prefs just won't persist */ }
 }
 
@@ -490,6 +493,7 @@ function selectionChanged() {
       : addons.chem ? ['Molecule', 'Turn this formula into a molecule'] : null)
     : inkOn() && sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into text'] : null;
   $('#selCtx').hidden = !ctx;
+  if (!$('#sizePop').hidden) { if (selection.size && tool === 'select') sizeUI(); else $('#sizePop').hidden = true; }
   $('#selAns').hidden = !(addons.math && sel.some(o => o.type === 'stroke' || (isMathText(o) && /[\d=?]/.test(o.text))));
   if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
   if (tvMode && isContainer(one)) setLabSub('mol');
@@ -773,7 +777,7 @@ canvas.addEventListener('pointermove', e => {
   if (!drag) {
     touchMode = tvMode || e.pointerType === 'touch';
     if (physActive()) { canvas.style.cursor = phys.world.bodyAt(mouse.wx, mouse.wy) ? 'grab' : 'default'; return; }
-    if (phys.arm) { canvas.style.cursor = 'crosshair'; if (phys.first) requestRender(); return; }
+    if (phys.arm) { canvas.style.cursor = 'crosshair'; requestRender(); return; }
     if (tool === 'select') {
       const hit = topHit(mouse.wx, mouse.wy), id = hit ? hit.id : null;
       const hd = handleAt(sx, sy);
@@ -811,6 +815,9 @@ canvas.addEventListener('pointermove', e => {
         const dx = x2 - drawing.x1, dy = y2 - drawing.y1;
         if (tool === 'rect' || tool === 'ellipse') { const m = Math.max(Math.abs(dx), Math.abs(dy)); x2 = drawing.x1 + Math.sign(dx || 1) * m; y2 = drawing.y1 + Math.sign(dy || 1) * m; }
         else { const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dx, dy); x2 = drawing.x1 + Math.cos(a) * L; y2 = drawing.y1 + Math.sin(a) * L; }
+      } else if (scaleSnap && (tool === 'rect' || tool === 'ellipse')) {   // nearly round: click to a circle (square)
+        const dx = x2 - drawing.x1, dy = y2 - drawing.y1, a = Math.abs(dx), b = Math.abs(dy);
+        if (Math.max(a, b) > 8 && Math.abs(a - b) < 0.07 * Math.max(a, b)) { const m = (a + b) / 2; x2 = drawing.x1 + Math.sign(dx || 1) * m; y2 = drawing.y1 + Math.sign(dy || 1) * m; }
       }
       drawing.x2 = x2; drawing.y2 = y2; requestRender(); break;
     }
@@ -828,7 +835,16 @@ canvas.addEventListener('pointermove', e => {
       resetOrigs(drag.origs);
       const [ax, ay] = drag.anchor, [cx0, cy0] = drag.corner;
       let fx, fy;
-      if (e.shiftKey) { fx = Math.abs(cx0 - ax) > 1e-6 ? (mouse.wx - ax) / (cx0 - ax) : 1; fy = Math.abs(cy0 - ay) > 1e-6 ? (mouse.wy - ay) / (cy0 - ay) : 1; }
+      if (e.shiftKey !== scaleFree) {   // stretch (Shift swaps the Size setting)
+        fx = Math.abs(cx0 - ax) > 1e-6 ? (mouse.wx - ax) / (cx0 - ax) : 1; fy = Math.abs(cy0 - ay) > 1e-6 ? (mouse.wy - ay) / (cy0 - ay) : 1;
+        // nearly as wide as tall: click to a circle or square
+        const one = drag.origs.length === 1 ? drag.origs[0][1] : null;
+        drag.even = false;
+        if (scaleSnap && one && evenable(one)) {
+          const b = boxOf(one), w2 = b.w * Math.abs(fx), h2 = b.h * Math.abs(fy);
+          if (b.w > 0 && b.h > 0 && Math.abs(w2 - h2) < 0.07 * Math.max(w2, h2)) { const s = (w2 + h2) / 2; fx = Math.sign(fx || 1) * s / b.w; fy = Math.sign(fy || 1) * s / b.h; drag.even = true; }
+        }
+      }
       else {
         const vx = cx0 - ax, vy = cy0 - ay, l2 = vx * vx + vy * vy;
         fx = fy = l2 > 1e-9 ? ((mouse.wx - ax) * vx + (mouse.wy - ay) * vy) / l2 : 1;
@@ -2561,7 +2577,7 @@ function showMenu(x, y, items) {
   m.style.left = clamp(x, 4, innerWidth - r.width - 4) + 'px';
   m.style.top = clamp(y, 4, innerHeight - r.height - 4) + 'px';
 }
-function hideMenus() { $('#menu').hidden = true; $('#bgPop').hidden = true; $('#addonPop').hidden = true; }
+function hideMenus() { $('#menu').hidden = true; $('#bgPop').hidden = true; $('#addonPop').hidden = true; $('#sizePop').hidden = true; }
 function openCanvasMenu(cx, cy) {
   const wx = mouse.wx, wy = mouse.wy;
   if (tool === 'mol') { molMenu(cx, cy, wx, wy); return; }
@@ -2598,7 +2614,7 @@ function openCanvasMenu(cx, cy) {
   showMenu(cx, cy, items);
 }
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('#menu, #bgPop, #bgBtn, #addonPop, #addonBtn')) hideMenus();
+  if (!e.target.closest('#menu, #bgPop, #bgBtn, #addonPop, #addonBtn, #sizePop, #selSize')) hideMenus();
   if (!molInput.hidden && e.target !== molInput && e.target !== canvas) closeMolInput(true);
 }, true);
 
@@ -2814,7 +2830,7 @@ $('#bgBtn').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- pages
 let thumbTimer = 0;
-function touch() { pruneJoints(); requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
+function touch() { pruneJoints(); requestRender(); if (!$('#sizePop').hidden) sizeUI(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
 function updateCurrentThumb() { const cv = $('#pages').children[current]?.querySelector('canvas'); if (cv) drawThumb(page(), cv); }
 function drawThumb(p, cv) {
   const c = cv.getContext('2d'), w = cv.width, h = cv.height;
@@ -2997,7 +3013,16 @@ const JOINT_NAMES = { rod: 'Rod', rope: 'Rope', spring: 'Spring', pin: 'Hinge', 
 const ONE_POINT = new Set(['pin', 'weld', 'motor']);
 const MAT_COLORS = { plastic: '#1971c2', wood: '#a0522d', metal: '#495057', rubber: '#e03131', ice: '#3bc9db', bouncy: '#d6336c', balloon: '#f06595' };
 const PH_STEP = 1 / 120;
-const VCOL = '#2f9e44', WCOL = '#e03131', NCOL = '#1971c2', FCOL = '#f08c00', TCOL = '#7048e8';
+// Physics+: angles are maths angles — 0° points right, 90° straight up (the board's y points down)
+const DEG = Math.PI / 180;
+const norm360 = d => ((d % 360) + 360) % 360;
+const dirVec = deg => [Math.cos(deg * DEG), -Math.sin(deg * DEG)];
+const angOf = (x, y) => norm360(Math.atan2(-y, x) / DEG);
+const num = v => v !== undefined && v !== null && v !== '' && isFinite(v);
+const fmtA = d => String(+(+d).toFixed(1));   // an angle: 30°, 22.5°
+/** gravity: strength (m/s²) and which way it pulls (°) */
+function physGravity(S) { return { g: num(S.gval) ? +S.gval : GRAVITY[S.g][1], deg: num(S.gdeg) ? norm360(+S.gdeg) : 270 }; }
+const VCOL = '#2f9e44', WCOL = '#e03131', NCOL = '#1971c2', FCOL = '#f08c00', TCOL = '#7048e8', PUSHCOL = '#c2255c';
 const phys = {
   on: false,            // physics mode: bar showing, floor and fixed things marked
   state: 'stop',        // 'stop' | 'play' | 'pause'
@@ -3173,8 +3198,13 @@ function physOpts(o, fixed) {
   if (ph.f !== undefined) opt.f = ph.f;
   return opt;
 }
-/** add the bodies for one object; returns the entry {o, b, ...} or null */
+/** add the bodies for one object; returns the entry {o, b, ...} or null (a mass typed in Physics+ wins) */
 function addBody(w, o) {
+  const e = addBody0(w, o);
+  if (e && e.b && e.dyn && o.ph && num(o.ph.kg) && o.ph.kg > 0) e.b.setMass(+o.ph.kg);
+  return e;
+}
+function addBody0(w, o) {
   const mode = physMode(o);
   if (mode === 'off' || !canPhys(o)) return null;
   const fixed = mode === 'fixed', opt = physOpts(o, fixed), e = { o, dyn: !fixed };
@@ -3219,7 +3249,9 @@ function massOf(o) {
 function physFloorY() { const S = physSet(); if (S.floor === undefined || S.floor === null) S.floor = toWorld(0, H - 100)[1]; return S.floor; }
 function buildWorld() {
   const S = physSet(), w = new Phys.World(), map = [], byId = new Map();
-  w.g = GRAVITY[S.g][1] * PXM; w.drag = AIR[S.air];
+  const G = physGravity(S);
+  w.g = G.g * PXM; w.drag = AIR[S.air];
+  if (G.deg !== 270) { const [ux, uy] = dirVec(G.deg); w.gx = ux * G.g * PXM; w.gy = uy * G.g * PXM; }
   const objs = page().objects;
   for (const o of objs) { const e = addBody(w, o); if (e && e.b) { map.push(e); byId.set(o.id, e); } }
   if (S.floorOn) { const y = physFloorY(); w.segment(-1e5, y + 5, 1e5, y + 5, 5, { user: null }); }
@@ -3236,6 +3268,14 @@ function buildWorld() {
     b.vx += (o.x2 - o.x1) * PXM / 10; b.vy += (o.y2 - o.y1) * PXM / 10;
     phys.hidden.add(o.id);
   }
+  // Physics+: a starting speed and a steady push typed in numbers
+  for (const e of map) {
+    const ph = e.o.ph;
+    if (!e.dyn || !ph) continue;
+    if (ph.v0 && num(ph.v0.v)) { const [ux, uy] = dirVec(+ph.v0.deg || 0); e.b.vx += ux * ph.v0.v * PXM; e.b.vy += uy * ph.v0.v * PXM; }
+    if (ph.w0 && num(ph.w0)) e.b.w -= ph.w0 * DEG;   // °/s, anticlockwise
+    if (ph.push && num(ph.push.n) && ph.push.n) { const [ux, uy] = dirVec(+ph.push.deg || 0); e.b.push = { fx: ux * ph.push.n * PXM, fy: uy * ph.push.n * PXM, turn: !!ph.push.turn, a0: e.b.a }; }
+  }
   for (const j of objs) {
     if (j.type !== 'joint') continue;
     const ends = jointEnds(j);
@@ -3245,11 +3285,12 @@ function buildWorld() {
     const d = Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]), o = { user: j };
     if (j.kind === 'rope') o.L = Math.max(j.len || d, d);
     if (j.kind === 'spring') { o.L = j.len !== undefined ? j.len : d; o.hz = j.hz || 1.5; o.zeta = j.zeta !== undefined ? j.zeta : 0.05; }
-    if (j.kind === 'motor') { o.speed = j.speed !== undefined ? j.speed : 4; o.maxT = 5e8; }
+    if (j.kind === 'motor') { o.speed = j.speed !== undefined ? j.speed : 4; o.maxT = num(j.torque) && j.torque > 0 ? j.torque * PXM * PXM : 5e8; }
     const jt = w.joint(j.kind, A, B, ends[0], ONE_POINT.has(j.kind) ? ends[0] : ends[1], o);
     jt.obj = j;
+    if (j.kind === 'motor' && num(j.delay) && j.delay > 0) { jt.maxT0 = jt.maxT; jt.delay = +j.delay; jt.maxT = 0; }   // turns freely until then
   }
-  for (const e of map) { e.y0 = e.b.y; }
+  for (const e of map) { e.y0 = e.b.y; e.x0 = e.b.x; e.ab0 = e.b.a; }
   phys.world = w; phys.map = map; phys.byId = byId;
 }
 function physSync() {
@@ -3267,12 +3308,16 @@ function physSync() {
 }
 
 // ---- numbers
-const gNow = () => phys.world ? phys.world.g / PXM : GRAVITY[physSet().g][1];
+const gNow = () => phys.world ? phys.world.g / PXM : physGravity(physSet()).g;
+/** which way gravity pulls, as a unit vector on the board */
+const gDir = () => { const w = phys.world; if (w && w.gy !== null) { const L = Math.hypot(w.gx, w.gy) || 1; return [w.gx / L, w.gy / L]; } return w ? [0, 1] : dirVec(physGravity(physSet()).deg); };
 function heightOf(e) { const S = physSet(); return ((S.floorOn ? physFloorY() : e.y0) - e.b.y) / PXM; }
 function energyOf(e) {
   const b = e.b, v2 = (b.vx * b.vx + b.vy * b.vy) / (PXM * PXM);
   const ke = 0.5 * b.m * v2 + 0.5 * b.I * b.w * b.w / (PXM * PXM);
-  const pe = b.m * gNow() * b.gs * heightOf(e);
+  const w = phys.world;
+  const pe = w && w.gy !== null ? -b.m * b.gs * (w.gx * (b.x - e.x0) + w.gy * (b.y - e.y0)) / (PXM * PXM)   // gravity turned: from where it started
+    : b.m * gNow() * b.gs * heightOf(e);
   return { ke, pe, v: Math.sqrt(v2), p: b.m * Math.sqrt(v2) };
 }
 function totalEnergy() {
@@ -3287,6 +3332,7 @@ const watchEntry = () => phys.watch && phys.byId ? phys.byId.get(phys.watch) : n
 // ---- the loop
 function physStep(h) {
   const w = phys.world;
+  for (const j of w.joints) if (j.delay) j.maxT = w.time >= j.delay ? j.maxT0 : 0;
   w.step(h);
   phys.trailT += h; phys.recT += h;
   if (phys.show.trail && phys.trailT >= 0.04) {
@@ -3384,9 +3430,12 @@ function addPhysGraph(what) {
   const z = page().view.z, R = physRoom(), [x, y] = toWorld(Math.max(R.x0, R.x1 - 390), 92), w = 380 / z, h = 230 / z;
   const name = o.type === 'ellipse' ? 'ball' : o.type === 'stroke' ? 'shape' : 'box';
   const g = { id: uid(), type: 'graph', x1: x, y1: y, x2: x + w, y2: y + h, color: '#343a40', size: 1, watch: id, what,
-    title: (what === 'energy' ? 'Energy of the ' : 'Height and speed of the ') + name, xlab: 't (s)', t0: phys.world ? phys.world.time : 0,
+    title: ({ energy: 'Energy of the ', angle: 'Turning of the ', xy: 'Position of the ', vel: 'Velocity of the ' }[what] || 'Height and speed of the ') + name, xlab: 't (s)', t0: phys.world ? phys.world.time : 0,
     series: what === 'energy'
       ? [{ name: 'KE (J)', color: '#e03131', pts: [] }, { name: 'PE (J)', color: '#1971c2', pts: [] }, { name: 'total (J)', color: '#343a40', pts: [] }]
+      : what === 'angle' ? [{ name: 'angle turned (°)', color: '#7048e8', pts: [] }, { name: 'ω (°/s)', color: '#f08c00', pts: [] }]
+      : what === 'xy' ? [{ name: 'x (m)', color: '#c2255c', pts: [] }, { name: 'height (m)', color: '#1971c2', pts: [] }]
+      : what === 'vel' ? [{ name: 'vx (m/s)', color: '#c2255c', pts: [] }, { name: 'vy (m/s, up)', color: '#2f9e44', pts: [] }]
       : [{ name: 'height (m)', color: '#1971c2', pts: [] }, { name: 'speed (m/s)', color: '#2f9e44', pts: [] }] };
   if (physActive()) phys.newIds.add(g.id); else pushUndo();
   page().objects.push(g);
@@ -3402,7 +3451,9 @@ function recordGraphs() {
     const e = phys.byId.get(g.watch);
     if (!e || !e.dyn || e.b.off) continue;
     const q = energyOf(e), tt = t - (g.t0 || 0);
-    const vals = g.what === 'energy' ? [q.ke, q.pe, q.ke + q.pe] : [heightOf(e), q.v];
+    const b = e.b;
+    const vals = g.what === 'energy' ? [q.ke, q.pe, q.ke + q.pe] : g.what === 'angle' ? [-(b.a - e.ab0) / DEG, -b.w / DEG]
+      : g.what === 'xy' ? [b.x / PXM, heightOf(e)] : g.what === 'vel' ? [b.vx / PXM, -b.vy / PXM] : [heightOf(e), q.v];
     g.series.forEach((s, i) => { s.pts.push([tt, vals[i]]); if (s.pts.length > 2400) s.pts.shift(); });
   }
 }
@@ -3533,6 +3584,15 @@ function haloText(c, t, x, y, col, side = 1) {
 function drawPhysOverlay(c) {
   const z = page().view.z;
   // placing a connector: show the first end and a line to the pointer
+  if (phys.arm && !physActive()) {   // where it would go: a ring when it snaps to the middle
+    const o = physHits(mouse.wx, mouse.wy)[0], p = o && snapPoint(o, mouse.wx, mouse.wy, ONE_POINT.has(phys.arm));
+    if (p && (p[0] !== mouse.wx || p[1] !== mouse.wy)) {
+      const [sx, sy] = toScreen(p[0], p[1]);
+      c.save(); c.strokeStyle = '#1971c2'; c.lineWidth = 2;
+      c.beginPath(); c.arc(sx, sy, 9, 0, Math.PI * 2); c.moveTo(sx - 14, sy); c.lineTo(sx + 14, sy); c.moveTo(sx, sy - 14); c.lineTo(sx, sy + 14); c.stroke();
+      haloText(c, 'middle', sx + 14, sy - 14, '#1971c2', 1); c.restore();
+    }
+  }
   if (phys.arm && phys.first) {
     const [sx, sy] = toScreen(phys.first.x, phys.first.y);
     c.save(); c.strokeStyle = '#1971c2'; c.lineWidth = 2; c.setLineDash([6, 5]);
@@ -3542,6 +3602,21 @@ function drawPhysOverlay(c) {
   if (!physActive()) {
     // before playing: say what speed each "speed arrow" gives
     if (!phys.on) return;
+    // Physics+ numbers: starting speed and push, drawn from the middle
+    for (const o of page().objects) {
+      const ph = o.ph;
+      if (!ph || physMode(o) !== 'move' || !(ph.v0 || ph.push || num(ph.w0))) continue;
+      const [cx, cy] = physCentre(o), [sx, sy] = toScreen(cx, cy);
+      if (ph.v0 && num(ph.v0.v) && ph.v0.v) {
+        const [ux, uy] = dirVec(+ph.v0.deg || 0), L = clamp(Math.abs(ph.v0.v) * 10 * page().view.z, 25, 220) * Math.sign(ph.v0.v);
+        c.save(); c.setLineDash([7, 5]); arrowScreen(c, sx, sy, ux * L, uy * L, VCOL, 'v₀ = ' + fmtN(+ph.v0.v) + ' m/s at ' + fmtA(norm360(+ph.v0.deg || 0)) + '°', 2.5); c.restore();
+      }
+      if (ph.push && num(ph.push.n) && ph.push.n) {
+        const [ux, uy] = dirVec(+ph.push.deg || 0), L = 70 * Math.sign(ph.push.n);
+        arrowScreen(c, sx, sy, ux * L, uy * L, PUSHCOL, 'F = ' + fmtN(+ph.push.n) + ' N at ' + fmtA(norm360(+ph.push.deg || 0)) + '°' + (ph.push.turn ? ' ↻' : ''), 3);
+      }
+      if (num(ph.w0) && ph.w0) haloText(c, 'ω₀ = ' + fmtN(+ph.w0) + ' °/s', sx, sy + 22, VCOL, 0);
+    }
     for (const o of page().objects) {
       if (o.type !== 'arrow' || physMode(o) !== 'off') continue;
       const host = page().objects.find(q => q !== o && physMode(q) === 'move' && physInside(q, o.x1, o.y1));
@@ -3559,11 +3634,16 @@ function drawPhysOverlay(c) {
       const vm = Math.hypot(b.vx, b.vy) / PXM;
       if (vm > 0.05) arrowScreen(c, sx, sy, b.vx / PXM * 10 * z, b.vy / PXM * 10 * z, VCOL, focus ? 'v = ' + fmtN(vm) + ' m/s' : '', 2.5);
     }
+    if (b.push) {   // Physics+ push: always shown, it is part of the set-up
+      const P = b.push, [fx, fy] = P.turn ? rotPt(P.fx, P.fy, 0, 0, b.a - P.a0) : [P.fx, P.fy], F = Math.hypot(fx, fy) / PXM;
+      if (F > 1e-9) { const L = clamp(30 + F / Math.max(b.m * 9.8, 1e-9) * 50, 30, 180); arrowScreen(c, sx, sy, fx / PXM / F * L, fy / PXM / F * L, PUSHCOL, focus ? 'F = ' + fmtN(F) + ' N' : '', 3); }
+    }
     if (phys.show.force && (we ? e === we : fewF)) {
       const ref = Math.max(b.m * 9.8, 1e-9), sc = F => clamp(F / ref * 60, 0, 220);
       const draw = (x, y, fx, fy, col, name) => { const F = Math.hypot(fx, fy); if (F < ref * 0.02) return; const k = sc(F) / F; arrowScreen(c, x, y, fx * k, fy * k, col, name + ' = ' + fmtN(F) + ' N', 3); };
       const Wt = b.m * gNow() * b.gs;
-      if (Math.abs(Wt) > 1e-9) draw(sx, sy, 0, Wt, WCOL, 'W');
+      const [gux, guy] = gDir();
+      if (Math.abs(Wt) > 1e-9) draw(sx, sy, gux * Wt, guy * Wt, WCOL, 'W');
       for (const k of w.contactsOf(b, PH_STEP)) {
         const [px, py] = toScreen(k.x, k.y);
         draw(px, py, k.nx * k.N, k.ny * k.N, NCOL, 'N');
@@ -3619,10 +3699,22 @@ function physHits(x, y) {
   for (let i = objs.length - 1; i >= 0; i--) { const o = objs[i]; if (canPhys(o) && physMode(o) !== 'off' && physInside(o, x, y)) out.push(o); }
   return out;
 }
-function snapPoint(o, x, y) {   // near the middle of a ball / box: snap to the exact middle
-  if (!o || !BOXY.has(o.type)) return [x, y];
-  const b = boxOf(o), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-  return Math.hypot(x - cx, y - cy) <= Math.min(b.w, b.h) * 0.22 ? [cx, cy] : [x, y];
+/** the middle of a thing: a box's centre, a drawn shape's centre of mass, a line's midpoint */
+function physCentre(o) {
+  if (BOXY.has(o.type)) { const b = boxOf(o); return [b.x + b.w / 2, b.y + b.h / 2]; }
+  if (o.type === 'stroke') {
+    const pts = []; for (let i = 0; i < o.pts.length; i += 2) pts.push([o.pts[i], o.pts[i + 1]]);
+    if (strokeClosed(o)) { const h = Phys.hull(pts); if (h.length >= 3) { const m = Phys.polyMass(h); if (Math.abs(m.A) > 1) return [m.cx, m.cy]; } }
+    const b = boundsOf([o]); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  }
+  if (o.x1 !== undefined) return [(o.x1 + o.x2) / 2, (o.y1 + o.y2) / 2];
+  const b = boxOf(o); return [b.x + b.w / 2, b.y + b.h / 2];
+}
+/** near the middle of a ball, box or drawn shape: snap to the exact middle (wider for hinges and motors) */
+function snapPoint(o, x, y, wide) {
+  if (!o || !(BOXY.has(o.type) || (o.type === 'stroke' && strokeClosed(o)))) return [x, y];
+  const [cx, cy] = physCentre(o), b = BOXY.has(o.type) ? boxOf(o) : (q => ({ w: q.x1 - q.x0, h: q.y1 - q.y0 }))(boundsOf([o]));
+  return Math.hypot(x - cx, y - cy) <= Math.min(b.w, b.h) * (wide ? 0.32 : 0.22) ? [cx, cy] : [x, y];
 }
 function physArm(kind) {
   physStop(); finishInteractions();
@@ -3642,7 +3734,7 @@ function placeJointAt(wx, wy) {
       const d = o => { const f = frameOf(o, 0), [cx, cy] = BOXY.has(o.type) ? [f.x, f.y] : [(boundsOf([o]).x0 + boundsOf([o]).x1) / 2, (boundsOf([o]).y0 + boundsOf([o]).y1) / 2]; return Math.hypot(cx - wx, cy - wy); };
       if (d(a) < d(b)) [a, b] = [b, a];
     }
-    const p = snapPoint(b, wx, wy);
+    const p = snapPoint(b, wx, wy, true);
     addJoint(makeJoint(kind, a, b, p, p));
     return;
   }
@@ -3721,7 +3813,10 @@ function physUI() {
   $('#physKeep').disabled = st === 'stop';
   $('#physSpeed').value = String(phys.speed);
   $$('#physPop [data-joint]').forEach(b => b.classList.toggle('on', b.dataset.joint === phys.arm));
-  $$('#physG [data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === S.g));
+  const G = physGravity(S);
+  $$('#physG [data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === S.g && !num(S.gval) && G.deg === 270));
+  if (document.activeElement !== $('#physGVal')) $('#physGVal').value = +G.g.toFixed(3);
+  if (document.activeElement !== $('#physGDeg')) $('#physGDeg').value = +G.deg.toFixed(2);
   $$('#physAir [data-air]').forEach(b => b.classList.toggle('on', b.dataset.air === S.air));
   $('#physFloor').classList.toggle('on', S.floorOn);
   $('#physWalls').classList.toggle('on', S.walls);
@@ -3781,6 +3876,92 @@ function physSelUI() {
     }
     if (j.kind === 'motor') slider('Speed', -12, 12, 0.5, () => j.speed !== undefined ? j.speed : 4, v => { j.speed = v; }, v => (v > 0 ? '↻ ' : v < 0 ? '↺ ' : '') + Math.abs(v).toFixed(1) + ' rad/s');
     if (j.kind === 'rope') box.append(el('button', { cls: 'btn small wide', textContent: 'Make it tight (length = as it is now)', onclick: () => set(() => { const e = jointEnds(j); if (e) j.len = Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]); }) }));
+  }
+  if (addons.physplus) physPlusUI(box, things, joints.slice(0, 2));
+}
+/** move a hinge, weld or motor to an exact point on the board (both its ends) */
+function placeJointPoint(j, wx, wy) {
+  for (const w of ['a', 'b']) {
+    const o = objById(j[w]), p = o ? toFrame(frameOf(o, w === 'a' ? j.ka : j.kb), wx, wy) : [wx, wy];
+    if (w === 'a') j.pa = p; else j.pb = p;
+  }
+}
+/** Physics+: exact numbers for the picked thing or connector (only while stopped) */
+function physPlusUI(box, things, joints) {
+  const S = physSet(), G = physGravity(S), f2 = v => +(+v).toFixed(2);
+  const edit = (key, fn) => { pushUndo(key); fn(); touch(); physSelUI(); };
+  const numIn = (val, step, put, w = 74) => {
+    const i = el('input', { type: 'number', step, value: val, inputMode: 'decimal' });
+    i.style.width = w + 'px';
+    i.addEventListener('change', () => put(i.value));
+    i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); });
+    return i;
+  };
+  const row = (...kids) => el('div', { cls: 'sizeRow' }, ...kids.map(k => (typeof k === 'string' ? el('span', { textContent: k }) : k)));
+  const head = t => box.append(el('div', { cls: 'label pplus' }, el('span', { textContent: t }), el('b', { textContent: 'Physics+' })));
+  if (things.length === 1 || joints.length) box.append(el('div', { cls: 'tiny', textContent: 'Angles: 0° → right, 90° ↑ up, 180° ← left, 270° ↓ down' }));
+  if (things.length === 1) {
+    const o = things[0], ph = o.ph || {}, [cx, cy] = physCentre(o), base = S.floorOn ? physFloorY() : 0;
+    const setPh = (key, fn) => edit(key + o.id, () => { o.ph = { ...(o.ph || {}) }; fn(o.ph); });
+    head('Where it is');
+    const setPos = (nx, ny) => edit('ppos' + o.id, () => translateObj(o, nx * PXM - cx, base - ny * PXM - cy));
+    box.append(row('x', numIn(f2(cx / PXM), 0.01, v => num(v) && setPos(+v, (base - cy) / PXM)), 'm', S.floorOn ? 'height' : 'y',
+      numIn(f2((base - cy) / PXM), 0.01, v => num(v) && setPos(cx / PXM, +v)), 'm'));
+    const ang = BOXY.has(o.type) ? norm360(-(o.rot || 0) / DEG) : o.type === 'line' ? angOf(o.x2 - o.x1, o.y2 - o.y1) : null;
+    if (ang !== null) box.append(row('Turned', numIn(f2(ang), 1, v => num(v) && edit('prot' + o.id, () => rotateObj(o, cx, cy, -(+v - ang) * DEG))), '° anticlockwise'));
+    if (BOXY.has(o.type)) {
+      const b = boxOf(o), setWH = (w, h) => edit('pwh' + o.id, () => setBox(o, cx, cy, Math.max(w * PXM, 1) / 2, Math.max(h * PXM, 1) / 2));
+      box.append(row('Size', numIn(f2(b.w / PXM), 0.01, v => num(v) && +v > 0 && setWH(+v, b.h / PXM), 64), '×', numIn(f2(b.h / PXM), 0.01, v => num(v) && +v > 0 && setWH(b.w / PXM, +v), 64), 'm'));
+    }
+    if (physMode(o) === 'move') {
+      head('Mass and weight');
+      const auto = (() => { const w = new Phys.World(), e = addBody0(w, { ...o, ph: { ...ph, mode: 'move' } }); return e && e.b ? e.b.m : 0; })();
+      const kg = num(ph.kg) && ph.kg > 0 ? +ph.kg : null, m = kg !== null ? kg : auto;
+      box.append(row('m', numIn(+m.toPrecision(3), 'any', v => setPh('pkg', p => { if (num(v) && +v > 0) p.kg = +v; else delete p.kg; })), 'kg',
+        kg !== null ? el('button', { cls: 'btn small', textContent: 'From material', title: 'Work the mass out from its size and material again', onclick: () => setPh('pkg', p => { delete p.kg; }) })
+          : el('span', { cls: 'tiny', textContent: '(from size × material)' })));
+      box.append(el('div', { cls: 'tiny', textContent: `W = m·g = ${fmtN(m)} × ${fmtN(G.g)} = ${fmtN(m * G.g)} N, pulling at ${fmtA(G.deg)}°` }));
+      head('Starting speed');
+      const v0 = ph.v0 || { v: 0, deg: 0 };
+      const setV0 = (k, v) => setPh('pv0', p => { const n = { ...(p.v0 || { v: 0, deg: 0 }) }; n[k] = num(v) ? +v : 0; n.deg = norm360(n.deg); if (!n.v && !n.deg) delete p.v0; else p.v0 = n; });
+      box.append(row('v₀', numIn(v0.v || 0, 0.1, v => setV0('v', v)), 'm/s at', numIn(f2(v0.deg || 0), 1, v => setV0('deg', v)), '°'));
+      box.append(row('Spin ω₀', numIn(ph.w0 || 0, 10, v => setPh('pw0', p => { if (num(v) && +v) p.w0 = +v; else delete p.w0; })), '°/s (+ anticlockwise)'));
+      head('Steady push (a rocket, wind, a hand)');
+      const P = ph.push || { n: 0, deg: 90 };
+      const setP = (k, v) => setPh('ppush', p => { const n = { ...(p.push || { n: 0, deg: 90 }) }; if (k === 'turn') n.turn = v; else n[k] = num(v) ? +v : 0; n.deg = norm360(n.deg); if (!n.n && !n.turn) delete p.push; else p.push = n; });
+      box.append(row('F', numIn(P.n || 0, 0.5, v => setP('n', v)), 'N at', numIn(f2(P.deg !== undefined ? P.deg : 90), 1, v => setP('deg', v)), '°'));
+      box.append(el('label', { cls: 'tiny checkRow' }, el('input', { type: 'checkbox', checked: !!P.turn, onchange: e => setP('turn', e.target.checked) }), 'Turns with it (a thruster); off = always the same way'));
+      if (num(P.n) && P.n) box.append(el('div', { cls: 'tiny', textContent: `At the start: a = F/m = ${fmtN(P.n / m)} m/s² from the push alone` }));
+    }
+  }
+  for (const j of joints) {
+    if (ONE_POINT.has(j.kind)) {
+      const ref = objById(j.b) || objById(j.a), at = jointEnd(j, j.b ? 'b' : 'a');
+      head(JOINT_NAMES[j.kind] + ': where it holds');
+      if (ref && at) {
+        const [cx, cy] = physCentre(ref), dx = (at[0] - cx) / PXM, dy = (cy - at[1]) / PXM;
+        const setOff = (x, y) => edit('poff' + j.id, () => placeJointPoint(j, cx + x * PXM, cy - y * PXM));
+        box.append(row('From its middle: x', numIn(f2(dx), 0.01, v => num(v) && setOff(+v, dy), 64), 'y', numIn(f2(dy), 0.01, v => num(v) && setOff(dx, +v), 64), 'm'));
+        const mid = Math.hypot(dx, dy) < 0.005;
+        box.append(el('button', { cls: 'btn small wide', textContent: mid ? 'In the exact middle ✓' : 'Put it in the exact middle', disabled: mid, onclick: () => setOff(0, 0) }));
+      }
+    }
+    if (j.kind === 'motor') {
+      head('Motor numbers');
+      const rpm = S.motorUnit === 'rpm', k = rpm ? 60 / (2 * Math.PI) : 1, sp = j.speed !== undefined ? j.speed : 4;
+      const us = el('select', {}, el('option', { value: 'rad', textContent: 'rad/s' }), el('option', { value: 'rpm', textContent: 'rpm' }));
+      us.value = rpm ? 'rpm' : 'rad';
+      us.addEventListener('change', () => { S.motorUnit = us.value === 'rpm' ? 'rpm' : 'rad'; markDirty(); physSelUI(); });
+      box.append(row('Speed', numIn(f2(sp * k), rpm ? 1 : 0.1, v => num(v) && edit('pms' + j.id, () => { j.speed = +v / k; })), us));
+      box.append(el('div', { cls: 'tiny', textContent: '+ turns ↻ clockwise, − turns ↺ anticlockwise' }));
+      box.append(row('Max torque', numIn(num(j.torque) ? j.torque : '', 1, v => edit('pmt' + j.id, () => { if (num(v) && +v > 0) j.torque = +v; else delete j.torque; })), 'N·m', el('span', { cls: 'tiny', textContent: '(empty: as strong as needed)' })));
+      box.append(row('Starts after', numIn(j.delay || 0, 0.1, v => edit('pmd' + j.id, () => { if (num(v) && +v > 0) j.delay = +v; else delete j.delay; })), 's (turns freely before)'));
+    }
+    if (j.kind === 'spring' || j.kind === 'rope') {
+      const e = jointEnds(j), now = e ? Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]) : 0;
+      head(JOINT_NAMES[j.kind] + ' length');
+      box.append(row(j.kind === 'spring' ? 'Rest length' : 'Length', numIn(f2((j.len !== undefined ? j.len : now) / PXM), 0.01, v => num(v) && +v >= 0 && edit('plen' + j.id, () => { j.len = +v * PXM; })), 'm', el('span', { cls: 'tiny', textContent: '(now ' + fmtN(now / PXM) + ' m)' })));
+    }
   }
 }
 
@@ -3939,7 +4120,18 @@ function buildPhysPanel() {
   sel.addEventListener('change', () => { if (sel.value) loadPreset(sel.value); sel.value = ''; });
   $$('#physPop [data-joint]').forEach(b => b.addEventListener('click', () => physArm(b.dataset.joint)));
   const S = () => physSet();
-  $$('#physG [data-g]').forEach(b => b.addEventListener('click', () => { S().g = b.dataset.g; if (phys.world) phys.world.g = GRAVITY[S().g][1] * PXM; markDirty(); physUI(); }));
+  const applyG = () => {   // change gravity, even while it runs
+    const w = phys.world, G = physGravity(S());
+    if (w) { w.g = G.g * PXM; if (G.deg === 270) { w.gx = 0; w.gy = null; } else { const [ux, uy] = dirVec(G.deg); w.gx = ux * G.g * PXM; w.gy = uy * G.g * PXM; } }
+    markDirty(); physUI(); requestRender();
+  };
+  $$('#physG [data-g]').forEach(b => b.addEventListener('click', () => { S().g = b.dataset.g; delete S().gval; delete S().gdeg; applyG(); }));
+  $('#physGVal').addEventListener('change', e => { const v = +e.target.value; if (num(e.target.value) && v >= 0 && v <= 1000) S().gval = v; applyG(); });
+  $('#physGDeg').addEventListener('change', e => { if (num(e.target.value)) S().gdeg = norm360(+e.target.value); applyG(); });
+  for (const id of ['#physGVal', '#physGDeg']) $(id).addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); });
+  $('#physGraphA').addEventListener('click', () => addPhysGraph('angle'));
+  $('#physGraphXY').addEventListener('click', () => addPhysGraph('xy'));
+  $('#physGraphV').addEventListener('click', () => addPhysGraph('vel'));
   $$('#physAir [data-air]').forEach(b => b.addEventListener('click', () => { S().air = b.dataset.air; if (phys.world) phys.world.drag = AIR[S().air]; markDirty(); physUI(); }));
   $('#physFloor').addEventListener('click', () => { if (physActive()) { toast('Stop first to change the floor'); return; } S().floorOn = !S().floorOn; markDirty(); physUI(); requestRender(); });
   $('#physFloorHere').addEventListener('click', () => { if (physActive()) { toast('Stop first to change the floor'); return; } S().floorOn = true; S().floor = toWorld(0, H - 100)[1]; markDirty(); physUI(); requestRender(); });
@@ -4045,6 +4237,60 @@ $$('#labSwitch [data-lab]').forEach(b => b.addEventListener('click', () => setLa
 setLabSub('mol');
 $('#molMore').addEventListener('click', () => { setCubeTab('lab'); setLabSub('mol'); openCube(); });
 $('#selAns').addEventListener('click', () => answerMath(selectedObjs()));
+// ---- Size: keep the shape or stretch, type the size, make it round or square
+const evenable = o => (o.type === 'rect' || o.type === 'ellipse') && !o.rot;
+const sizable = o => o && o.x1 !== undefined && o.x2 !== undefined && !['line', 'arrow', 'joint'].includes(o.type);
+function sizeUI() {
+  $$('#sizeMode [data-scale]').forEach(b => b.classList.toggle('on', (b.dataset.scale === 'free') === scaleFree));
+  $('#sizeSnap').checked = scaleSnap;
+  const sel = selectedObjs(), one = sel.length === 1 && sizable(sel[0]) ? sel[0] : null;
+  $('#sizeOne').hidden = !one;
+  if (!one) return;
+  const m = $('#sizeUnit').value === 'm', k = m ? PXM : 1, b = boxOf(one);
+  for (const [id, v] of [['#sizeW', b.w], ['#sizeH', b.h]]) if (document.activeElement !== $(id)) $(id).value = +(v / k).toFixed(m ? 2 : 0);
+  $('#sizeW').step = $('#sizeH').step = m ? '0.01' : '1';
+  const even = Math.abs(b.w - b.h) < 0.5;
+  $('#sizeEven').hidden = !(one.type === 'rect' || one.type === 'ellipse');
+  $('#sizeEven').textContent = (one.type === 'ellipse' ? 'Make circle' : 'Make square') + (even ? ' ✓' : '');
+  $('#sizeEven').disabled = even;
+}
+$('#selSize').addEventListener('click', () => {
+  const pop = $('#sizePop');
+  if (!pop.hidden) { pop.hidden = true; return; }
+  hideMenus();
+  $('#sizeUnit').value = addons.phys && $('#sizeUnit').value === 'm' ? 'm' : 'px';
+  $('#sizeUnit').hidden = !addons.phys;
+  pop.hidden = false; sizeUI();
+  const r = $('#selSize').getBoundingClientRect(), pr = pop.getBoundingClientRect();
+  pop.style.left = clamp(r.left + r.width / 2 - pr.width / 2, 4, innerWidth - pr.width - 4) + 'px';
+  pop.style.top = (r.bottom + 8) + 'px';
+});
+$$('#sizeMode [data-scale]').forEach(b => b.addEventListener('click', () => {
+  scaleFree = b.dataset.scale === 'free'; savePrefs(); sizeUI();
+  toast(scaleFree ? 'Stretch: drag a corner to pull it any way (Shift keeps the shape)' : 'Keep shape: corners keep its proportions (Shift stretches)', 3000);
+}));
+$('#sizeSnap').addEventListener('change', e => { scaleSnap = e.target.checked; savePrefs(); });
+$('#sizeUnit').addEventListener('change', sizeUI);
+function setSize(which, v) {
+  const o = selectedObjs()[0];
+  if (!sizable(o) || !(v > 0)) return;
+  const k = $('#sizeUnit').value === 'm' ? PXM : 1, b = boxOf(o);
+  let w = which === 'w' ? v * k : b.w, h = which === 'h' ? v * k : b.h;
+  if (!scaleFree && b.w > 0 && b.h > 0) { if (which === 'w') h = b.h * w / b.w; else w = b.w * h / b.h; }   // keep the shape
+  pushUndo('size' + o.id);
+  setBox(o, b.x + b.w / 2, b.y + b.h / 2, Math.max(w, 1) / 2, Math.max(h, 1) / 2);
+  touch(); sizeUI();
+}
+for (const id of ['#sizeW', '#sizeH']) $(id).addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); });
+$('#sizeW').addEventListener('change', e => setSize('w', +e.target.value));
+$('#sizeH').addEventListener('change', e => setSize('h', +e.target.value));
+$('#sizeEven').addEventListener('click', () => {
+  const o = selectedObjs()[0];
+  if (!o || !(o.type === 'rect' || o.type === 'ellipse')) return;
+  const b = boxOf(o), s = (b.w + b.h) / 2;
+  pushUndo(); setBox(o, b.x + b.w / 2, b.y + b.h / 2, s / 2, s / 2); touch(); sizeUI();
+  toast(o.type === 'ellipse' ? 'Now a circle' : 'Now a square', 1800);
+});
 $('#selCtx').addEventListener('click', e => {
   const strokes = selectedObjs().filter(o => o.type === 'stroke');
   if (strokes.length && strokes.length === selection.size) { inkToText(strokes); return; }
@@ -4254,6 +4500,8 @@ function setAddon(id, on) {
   addons[id] = !!on;
   if (id === 'chemplus' && on) addons.chem = true;   // Chem+ builds on Chemistry
   if (id === 'chem' && !on) addons.chemplus = false;
+  if (id === 'physplus' && on) addons.phys = true;   // Physics+ builds on Physics
+  if (id === 'phys' && !on) addons.physplus = false;
   if (!addons.chemplus) {
     $('#atomPop').hidden = true;
     if (CP_TABS.includes(calcTab)) { calcTab = 'amounts'; if (!$('#calcPop').hidden) calcRender(); }
@@ -4271,7 +4519,7 @@ function setAddon(id, on) {
   if (tvMode) placeCube();
   savePrefs();
   const a = ADDONS.find(x => x.id === id);
-  toast(a.name + (on ? ' is on' + (id === 'chemplus' ? ': new calculator tabs, and hold an equation → Watch the atoms move' : id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : id === 'math' ? ': write math, select it → = Answer' : ': hold your writing → To text') : ' is off'), 3500);
+  toast(a.name + (on ? ' is on' + (id === 'chemplus' ? ': new calculator tabs, and hold an equation → Watch the atoms move' : id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : id === 'math' ? ': write math, select it → = Answer' : id === 'physplus' ? ': in Physics, select a thing (or a motor) and open Settings for exact numbers' : ': hold your writing → To text') : ' is off'), 3500);
 }
 function openAddons() {
   hideMenus();

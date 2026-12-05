@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Board</title>
-<link rel="stylesheet" href="styles.css?v=1.14.0">
+<link rel="stylesheet" href="styles.css?v=1.15.0">
 </head>
 <body>
 <header id="topbar">
@@ -139,6 +139,7 @@
     <button class="btn" data-cmd="duplicate" title="Duplicate (Shift+D)">Duplicate</button>
     <button class="btn" data-cmd="front" title="Bring to front">Front</button>
     <button class="btn" data-cmd="back" title="Send to back">Back</button>
+    <button class="btn" id="selSize" title="Size: stretch or keep the shape, type the size, make it round or square">Size ▾</button>
     <button class="btn" id="selAns" hidden title="Read the math you picked and work out the answer">= Answer</button>
     <button class="btn" id="selCtx" hidden></button>
     <button class="btn danger" data-cmd="delete" title="Delete (X / Del)">Delete</button>
@@ -236,6 +237,19 @@
   <button class="btn small wide" id="bgAll">Use on all pages</button>
 </div>
 
+<div id="sizePop" class="popover" hidden>
+  <div class="label">Corner handles</div>
+  <div class="seg" id="sizeMode">
+    <button class="btn small" data-scale="keep" title="Dragging a corner keeps the shape (an oval stays the same oval)">Keep shape</button>
+    <button class="btn small" data-scale="free" title="Dragging a corner stretches it any way: pull an oval into a circle">Stretch</button>
+  </div>
+  <label class="tiny checkRow"><input type="checkbox" id="sizeSnap"> Click to a circle or square when it gets close</label>
+  <div id="sizeOne">
+    <div class="label">Size</div>
+    <div class="sizeRow"><span>W</span><input id="sizeW" type="number" min="1" step="1" inputmode="decimal"><span>×</span><span>H</span><input id="sizeH" type="number" min="1" step="1" inputmode="decimal"><select id="sizeUnit"><option value="px">px</option><option value="m">m</option></select></div>
+    <button class="btn small wide" id="sizeEven">Make circle</button>
+  </div>
+</div>
 <div id="addonPop" class="popover" hidden>
   <div id="addonList">
     <div class="addonHead"><b>Add-ons</b><span class="tiny">Turn on what you need; its buttons appear.</span></div>
@@ -291,6 +305,8 @@
     <button class="btn small" data-g="jupiter" title="24.8 m/s²">Jupiter</button>
     <button class="btn small" data-g="zero" title="Floating in space">None</button>
   </div>
+  <div class="sizeRow" data-addon="physplus"><span>g =</span><input id="physGVal" type="number" step="0.1" min="0" inputmode="decimal" style="width:68px"><span>m/s² toward</span><input id="physGDeg" type="number" step="1" inputmode="decimal" style="width:60px"><span>°</span></div>
+  <div class="tiny" data-addon="physplus">Physics+: any strength, any way. 270° is straight down; 0° pulls right, 90° up.</div>
   <div class="label">Air resistance</div>
   <div class="seg" id="physAir">
     <button class="btn small" data-air="off">Off</button>
@@ -313,21 +329,26 @@
     <button class="btn small" id="physGraph" title="Graph of height and speed against time for the picked thing">Graph: motion</button>
     <button class="btn small" id="physGraphE" title="Graph of kinetic, potential and total energy">Graph: energy</button>
   </div>
+  <div class="seg" data-addon="physplus">
+    <button class="btn small" id="physGraphA" title="Physics+: how far it has turned (°) and how fast it turns (°/s)">Graph: angle</button>
+    <button class="btn small" id="physGraphXY" title="Physics+: position across (x) and height against time">Graph: x &amp; y</button>
+    <button class="btn small" id="physGraphV" title="Physics+: speed across (vx) and up (vy) against time">Graph: vx &amp; vy</button>
+  </div>
   <div id="physSel"></div>
 </div>
 <input type="file" id="fileInput" accept=".board,.json" hidden>
-<script src="chem.js?v=1.14.0"></script>
-<script src="molecule.js?v=1.14.0"></script>
-<script src="inknet-weights.js?v=1.14.0"></script>
-<script src="inknet.js?v=1.14.0"></script>
-<script src="mathx.js?v=1.14.0"></script>
-<script src="ink.js?v=1.14.0"></script>
-<script src="react.js?v=1.14.0"></script>
-<script src="calc.js?v=1.14.0"></script>
-<script src="chemplus.js?v=1.14.0"></script>
-<script src="atoms.js?v=1.14.0"></script>
-<script src="physics.js?v=1.14.0"></script>
-<script src="fx.js?v=1.14.0"></script>
-<script src="app.js?v=1.14.0"></script>
+<script src="chem.js?v=1.15.0"></script>
+<script src="molecule.js?v=1.15.0"></script>
+<script src="inknet-weights.js?v=1.15.0"></script>
+<script src="inknet.js?v=1.15.0"></script>
+<script src="mathx.js?v=1.15.0"></script>
+<script src="ink.js?v=1.15.0"></script>
+<script src="react.js?v=1.15.0"></script>
+<script src="calc.js?v=1.15.0"></script>
+<script src="chemplus.js?v=1.15.0"></script>
+<script src="atoms.js?v=1.15.0"></script>
+<script src="physics.js?v=1.15.0"></script>
+<script src="fx.js?v=1.15.0"></script>
+<script src="app.js?v=1.15.0"></script>
 </body>
 </html>

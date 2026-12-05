@@ -102,6 +102,8 @@ class Body {
     const r = s.r;
     this.aabb = [x0 - r, y0 - r, x1 + r, y1 + r];
   }
+  /** a mass chosen by hand (kg): the shape stays, so it turns as easily for its mass */
+  setMass(m) { if (!this.invM || !(m > 0)) return; const k = m / this.m; this.m = m; this.I *= k; this.invM = 1 / m; this.invI = 1 / this.I; }
   toWorld(lx, ly) { const [x, y] = rot(this.a, lx, ly); return [this.x + x, this.y + y]; }
   toLocal(wx, wy) { return rot(-this.a, wx - this.x, wy - this.y); }
   /** velocity of a point on the body */
@@ -417,7 +419,7 @@ class Joint {
 class World {
   constructor() {
     this.bodies = []; this.joints = []; this.arb = new Map();
-    this.g = 9.8 * PX; this.drag = 0; this.iters = 10; this.time = 0;
+    this.g = 9.8 * PX; this.gx = 0; this.gy = null; this.drag = 0; this.iters = 10; this.time = 0;   // gravity straight down (g), or any way (gx, gy)
     this.ground = new Body({ t: 'c', r: 0 }, 0, 0, 0, { ghost: true });
     this.grab = null;   // { body, lx, ly, tx, ty }
   }
@@ -475,9 +477,16 @@ class World {
       b.force(fx, fy, rx, ry);
       b.w *= 0.98;
     }
+    // steady pushes (thrusters): at the middle, the same way all along or turning with the thing
+    for (const b of B) {
+      if (!b.push || !b.invM) continue;
+      const P = b.push, [fx, fy] = P.turn ? rot(b.a - P.a0, P.fx, P.fy) : [P.fx, P.fy];
+      b.force(fx, fy, 0, 0);
+    }
+    const gx = this.gy === null ? 0 : this.gx, gy = this.gy === null ? this.g : this.gy;
     for (const b of B) {
       if (!b.invM) continue;
-      b.vy += dt * (this.g * b.gs + b.fy * b.invM); b.vx += dt * b.fx * b.invM; b.w += dt * b.tq * b.invI;
+      b.vy += dt * (gy * b.gs + b.fy * b.invM); b.vx += dt * (gx * b.gs + b.fx * b.invM); b.w += dt * b.tq * b.invI;
       // air resistance: a force growing with size and speed, so light big things feel it most
       const ld = 1 / (1 + dt * this.drag * b.rad / b.m), ad = 1 / (1 + dt * (0.05 + this.drag * b.rad / b.m));
       b.vx *= ld; b.vy *= ld; b.w *= ad;
