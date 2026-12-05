@@ -1,7 +1,7 @@
 'use strict';
 /* Board — simple infinite whiteboard. Plain JS, no build step. */
 (() => {
-const APP_VERSION = '1.13.1';
+const APP_VERSION = '1.14.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const canvas = $('#canvas'), ctx = canvas.getContext('2d'), stage = $('#stage');
@@ -62,7 +62,7 @@ const ADDONS = [
     icon: '<path d="M4 3h16 M12 3l4.2 11"/><circle cx="17" cy="16.6" r="3"/>' },
   { id: 'chemplus', name: 'Chem+', desc: 'High school to university chemistry: watch the atoms move in a reaction; gases (atm, kPa…), energy, equilibrium, rates and electrochemistry',
     icon: '<circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)"/>' },
-  { id: 'math', name: 'Math notes', desc: 'Write math ending in = and the answer appears beside it — units, fractions, powers and roots. Write P = 2 atm, V = 5 L, T = 300 K and n = ? to solve PV = nRT',
+  { id: 'math', name: 'Math notes', desc: 'Write math, select it and tap = Answer — units, fractions, powers and roots. Select P = 2 atm, V = 5 L, T = 300 K, PV = nRT and n = ? together to solve for n',
     icon: '<path d="M4 7h6 M7 4v6 M14 7h6 M4 17h6 M14 15h6 M14 19h6"/>' },
   { id: 'ink', name: 'Handwriting to text', desc: 'Turn written formulas and words into text, and train it on your writing',
     icon: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 20h6"/>' },
@@ -490,6 +490,7 @@ function selectionChanged() {
       : addons.chem ? ['Molecule', 'Turn this formula into a molecule'] : null)
     : inkOn() && sel.length && sel.every(o => o.type === 'stroke') ? ['To text', 'Read the handwriting and turn it into text'] : null;
   $('#selCtx').hidden = !ctx;
+  $('#selAns').hidden = !(addons.math && sel.some(o => o.type === 'stroke' || (isMathText(o) && /[\d=?]/.test(o.text))));
   if (ctx) { $('#selCtx').textContent = ctx[0]; $('#selCtx').title = ctx[1]; }
   if (tvMode && isContainer(one)) setLabSub('mol');
   if (one && one.titr && isContainer(one)) titId = one.id;
@@ -685,7 +686,6 @@ canvas.addEventListener('pointerdown', e => {
     case 'pen':
       drawing = { id: uid(), type: 'stroke', pts: [wx, wy], color, size: toolSize.pen };
       drag = { mode: 'draw' };
-      clearTimeout(mathTimer);
       break;
     case 'eraser':
       drag = { mode: 'erase', lx: wx, ly: wy, pushed: false };
@@ -1542,157 +1542,109 @@ function inkBack(o) {
   objs.splice(objs.indexOf(o), 1, ...strokes);
   selection.delete(o.id); selectionChanged(); touch();
 }
-// ---------------------------------------------------------------- math notes: write math, the answer appears (mathx.js)
+// ---------------------------------------------------------------- math notes: pick your math, tap = Answer (mathx.js)
 const MATH_ANS_COLOR = '#e8590c';
-let mathTimer = 0, mathErrShown = new Set();
-const mathCache = new Map();   // stroke ids of a cluster -> lines read from it
-function scheduleMath(ms = 900) {
-  clearTimeout(mathTimer);
-  if (addons.math && window.BoardMath && Ink.recognizeMath) mathTimer = setTimeout(runMath, ms);
-}
 const strokeBox = o => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i + 1 < o.pts.length; i += 2) { const x = o.pts[i], y = o.pts[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
 };
 const unionBox = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
-/** handwriting on the page in clusters (strokes close together), only those with an = in them */
-function mathClusters(strokes) {
-  const items = strokes.map(o => ({ o, b: strokeBox(o) }));
-  const hs = items.filter(i => i.b.h > i.b.w * 0.35 && i.b.h > 3).map(i => i.b.h).sort((a, b) => a - b);
-  if (!hs.length) return [];
-  const H = hs[Math.floor(hs.length * 0.75)];   // about a capital's height
-  const ok = items.filter(i => i.b.h < H * 4.5 && i.b.w < H * 40).sort((a, b) => a.b.x0 - b.b.x0);
-  const up = ok.map((_, k) => k), find = k => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; };
-  for (let i = 0; i < ok.length; i++) {
-    const A = ok[i].b;
-    for (let j = i + 1; j < ok.length && ok[j].b.x0 < A.x1 + H * 3; j++) {
-      const B = ok[j].b, gx = Math.max(0, B.x0 - A.x1, A.x0 - B.x1), gy = Math.max(0, B.y0 - A.y1, A.y0 - B.y1);
-      const dcy = Math.abs((A.y0 + A.y1) - (B.y0 + B.y1)) / 2;   // side by side on a line (a power sits half a line up)
-      const small = Math.min(A.h, B.h) < Math.max(A.h, B.h) * 0.75;   // a power written high up, beside its number
-      const dash = b => b.h < Math.max(b.w * 0.3, H * 0.15) && b.w < H * 2;   // a stroke of = or −, often left with a wide gap
-      if ((gx < H * 1.2 && (gy < H * 0.3 || dcy < H * 0.9)) || (gx <= 0 && gy < H * 0.6) ||
-          (small && gx < H * 0.8 && gy < H * 0.8) || ((dash(A) || dash(B)) && gx < H * 3 && dcy < H * 0.9)) up[find(i)] = find(j);
-    }
-  }
-  const groups = new Map();
-  ok.forEach((it, k) => { const r = find(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(it); });
-  // an = : two short flat strokes, one above the other
-  const flat = b => b.h < Math.max(b.w * 0.3, H * 0.15) && b.w > H * 0.2 && b.w < H * 2;
-  const hasEq = list => {
-    const f = list.filter(i => flat(i.b));
-    for (let a = 0; a < f.length; a++) for (let c = a + 1; c < f.length; c++) {
-      const A = f[a].b, B = f[c].b, ov = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0), dy = Math.abs((A.y0 + A.y1) - (B.y0 + B.y1)) / 2;
-      if (ov > Math.min(A.w, B.w) * 0.5 && dy > H * 0.08 && dy < H * 0.8) return true;
-    }
-    return false;
-  };
-  // an = written well apart from what it asks about: join it to the writing on its left, level with it
-  const gl = [...groups.values()].map(g => ({ g, b: g.map(i => i.b).reduce(unionBox) }));
-  for (const e of gl) {
-    if (e.g.length > 3 || !hasEq(e.g)) continue;
-    const cy = (e.b.y0 + e.b.y1) / 2;
-    let best = null;
-    for (const o of gl) {
-      if (o === e || !o.g.length || o.b.x1 > e.b.x0 || e.b.x0 - o.b.x1 > H * 6 || o.g.length < 2) continue;
-      if (cy < o.b.y0 - H * 0.2 || cy > o.b.y1 + H * 0.2) continue;
-      if (!best || o.b.x1 > best.b.x1) best = o;
-    }
-    if (best) { best.g.push(...e.g); best.b = unionBox(best.b, e.b); e.g = []; }
-  }
-  return gl.map(x => x.g).filter(g => g.length >= 3 && g.length <= 120 && hasEq(g)).map(g => g.map(i => i.o));
-}
-/** every math line on the page: handwriting with an = in it, and text with an = in it */
-function mathSources() {
-  const objs = page().objects, byId = new Map(objs.map(o => [o.id, o])), out = [];
-  const strokes = objs.filter(o => o.type === 'stroke' && o.pts && o.pts.length >= 2);
-  const seen = new Set();
-  for (const cl of mathClusters(strokes)) {
-    const key = cl.map(o => o.id).sort().join(',');
-    seen.add(key);
-    let lines = mathCache.get(key);
-    if (!lines) {
-      try { lines = Ink.recognizeMath(cl.map(o => ({ pts: strokePairs(o), ref: o.id }))).map(L => ({ text: L.text, capH: L.capH, ids: L.groups.flat(), leaves: L.leaves, alts: (L.alts || []).map(a => a.text).filter(a => a !== L.text && a.includes('=')) })); }
-      catch (e) { console.error(e); lines = []; }
-      mathCache.set(key, lines);
-    }
+function isMathText(o) { return o.type === 'text' && !o.mathAns && !o.rot && !(o.chem && /→|⇌|->|<=>/.test(o.text)); }
+/** the math lines in some handwriting and text: a line without = or ? is worked out as if it ended in = */
+function readMathFrom(strokes, texts) {
+  const byId = new Map(page().objects.map(o => [o.id, o])), out = [];
+  const asks = t => /[=?]/.test(t) ? t : t.trim() ? t + '=' : '';
+  if (strokes.length) {
+    let lines = [];
+    try { lines = Ink.recognizeMath(strokes.map(o => ({ pts: strokePairs(o), ref: o.id }))); } catch (e) { console.error(e); }
     for (const L of lines) {
-      const st = L.ids.map(id => byId.get(id)).filter(Boolean);
-      if (!st.length || !L.text.includes('=')) continue;
+      const st = L.groups.flat().map(id => byId.get(id)).filter(Boolean);
+      if (!st.length || !L.text.trim()) continue;
       const box = st.map(strokeBox).reduce(unionBox);
-      // the answer goes after the last = (or ?), level with it
+      const bare = !/[=?]/.test(L.text);
+      // the answer goes after the last = (or ?), level with it; with none, after the writing
       const end = L.leaves.filter(l => l.ch === '=' || l.ch === '?').pop();
       const eb = end && end.refs.map(id => byId.get(id)).filter(Boolean).map(strokeBox).reduce(unionBox, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
       const cy = eb && isFinite(eb.y0) ? (eb.y0 + eb.y1) / 2 : (box.y0 + box.y1) / 2;
       const size = clamp(L.capH / 0.75, 10, 400);
-      out.push({ key: 'h:' + L.ids.slice().sort().join(','), text: L.text, alts: L.alts, x: box.x1 + size * 0.3, cy, size, y0: box.y0, x0: box.x0, src: st });
+      out.push({ key: 'h:' + st.map(o => o.id).sort().join(','), text: asks(L.text), bare, alts: (L.alts || []).map(a => asks(a.text)).filter(a => a && a !== asks(L.text)),
+        x: box.x1 + size * 0.3, cy, size, y0: box.y0, x0: box.x0, src: st });
     }
   }
-  for (const k of mathCache.keys()) if (!seen.has(k)) mathCache.delete(k);
-  for (const o of objs) {
-    if (o.type !== 'text' || o.mathAns || o.rot || !o.text.includes('=') || (o.chem && /→|⇌|->|<=>/.test(o.text))) continue;
+  for (const o of texts) {
     const m = textMetrics(o);
-    const lines = o.text.split('\n');
-    lines.forEach((t, i) => {
-      if (!t.includes('=')) return;
+    o.text.split('\n').forEach((t, i, all) => {
+      if (!t.trim()) return;
       let w = m.w, cy = o.y + o.size * 0.62 + i * o.size * 1.25;
       if (!m.lay) { mctx.font = `${o.size}px ${textFont(o)}`; w = mctx.measureText(m.lines[i] || t).width; }
-      else if (lines.length === 1) cy = o.y + m.h / 2;
-      out.push({ key: 't:' + o.id + ':' + i, text: o.chem ? t.replace(/\\Delta/g, 'Δ') : t, x: o.x + w + o.size * 0.3, cy, size: o.size, y0: o.y + i * o.size * 1.25, x0: o.x, src: [o] });
+      else if (all.length === 1) cy = o.y + m.h / 2;
+      const tt = o.chem ? t.replace(/\\Delta/g, 'Δ') : t;
+      out.push({ key: 't:' + o.id + ':' + i, text: asks(tt), bare: !/[=?]/.test(tt), x: o.x + w + o.size * 0.3, cy, size: o.size, y0: o.y + i * o.size * 1.25, x0: o.x, src: [o] });
     });
   }
   return out.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 }
-/** read every math line on the page top to bottom, and put the answers beside the ones that ask */
-function runMath() {
-  if (!addons.math || !window.BoardMath) return;
-  if (drag || editingObj) { scheduleMath(); return; }
-  let src;
-  try { src = mathSources(); } catch (e) { console.error(e); return; }
-  const objs = page().objects, old = objs.filter(o => o.mathAns);
-  if (!src.length && !old.length) return;
-  let res = new Map();
-  try { res = window.BoardMath.notebook(src.map(s => ({ id: s.key, text: s.text }))); } catch (e) { console.error(e); }
-  // handwriting that asks but can't be worked out (x for ×, O for 0…): the next likeliest reading that can
-  for (const s of src) {
-    const r = res.get(s.key);
-    if (!s.alts || !s.alts.length || !r || !r.error || (r.kind !== 'ask' && r.kind !== 'solve')) continue;
-    for (const alt of s.alts) {
-      let r2 = null;
-      try { r2 = window.BoardMath.notebook(src.map(t => ({ id: t.key, text: t === s ? alt : t.text }))); } catch (e) { continue; }
-      const a = r2.get(s.key);
-      if (a && a.answer && (a.kind === 'ask' || a.kind === 'solve')) { s.text = alt; res = r2; break; }
-    }
+/** values and formulas already on the page that the picked math may use: typed lines, and handwriting read before */
+function mathContext(picked) {
+  const objs = page().objects, ids = new Set(objs.map(o => o.id)), out = [];
+  for (const o of objs) {
+    if (picked.has(o.id)) continue;
+    if (o.type === 'stroke' && o.mread && o.mread.k.slice(2).split(',').every(id => ids.has(id) && !picked.has(id))) out.push({ y: strokeBox(o).y0, text: o.mread.t });
+    else if (isMathText(o) && o.text.includes('=')) o.text.split('\n').forEach((t, i) => { if (t.includes('=')) out.push({ y: o.y + i * o.size * 1.25, text: t }); });
   }
-  const want = new Map(), errs = [];
-  for (const s of src) {
-    const r = res.get(s.key);
-    if (!r || (r.kind !== 'ask' && r.kind !== 'solve')) continue;
-    if (r.answer) want.set(s.key, { text: r.answer, x: s.x, y: s.cy - s.size * 0.62, size: s.size * 0.95, note: r.note, color: MATH_ANS_COLOR });
-    else if (r.error && !mathErrShown.has(s.key + r.error)) { mathErrShown.add(s.key + r.error); errs.push(r.error); }
-  }
-  let changed = false, fresh = null;
-  for (const a of old) {
-    const w = want.get(a.mathAns.src);
-    if (a.text !== a.mathAns.text) { delete a.mathAns; changed = true; continue; }   // changed by hand: theirs now
-    if (!w) { page().objects = page().objects.filter(o => o !== a); selection.delete(a.id); changed = true; continue; }
-    want.delete(a.mathAns.src);
-    const moved = Math.abs(a.x - a.mathAns.at[0]) > 0.5 || Math.abs(a.y - a.mathAns.at[1]) > 0.5;   // dragged away: stays there
-    if (a.text !== w.text || (!moved && (Math.abs(a.x - w.x) > 0.5 || Math.abs(a.y - w.y) > 0.5))) {
-      a.text = w.text; a.mathAns.text = w.text;
-      if (!moved) { a.x = w.x; a.y = w.y; a.size = w.size; a.mathAns.at = [w.x, w.y]; }
-      changed = true;
-    }
-  }
-  for (const [key, w] of want) {
-    const t = { id: uid(), type: 'text', x: w.x, y: w.y, text: w.text, color: w.color, size: w.size, rot: 0, hand: true, mathAns: { src: key, text: w.text, at: [w.x, w.y] } };
-    page().objects.push(t); changed = true; fresh = w;
-  }
-  if (changed) { requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); }
-  if (fresh) toast('= ' + fresh.text + (fresh.note ? '  (' + fresh.note + ')' : ''), 3500);
-  else if (errs.length) toast(errs[0], 3500);
+  return out.sort((a, b) => a.y - b.y).map(c => c.text);
 }
-window.BoardMathNotes = { run: () => runMath(), sources: () => mathSources().map(x => ({ key: x.key, text: x.text })), clusters: () => mathClusters(page().objects.filter(o => o.type === "stroke")).map(c => c.length) };
+/** read the picked math and put the answers beside the lines that ask */
+function answerMath(objs) {
+  if (!window.BoardMath) return;
+  const strokes = objs.filter(o => o.type === 'stroke' && o.pts && o.pts.length >= 2), texts = objs.filter(isMathText);
+  const src = readMathFrom(strokes, texts);
+  if (!src.length) { toast('No math to read in what you picked — write something like 2 × 3 = or x = 5'); return; }
+  const ctx = mathContext(new Set(objs.map(o => o.id)));
+  const run = list => window.BoardMath.notebook(ctx.map((t, i) => ({ id: 'c' + i, text: t })).concat(list.map(s => ({ id: s.key, text: s.text }))));
+  let res = new Map();
+  try { res = run(src); } catch (e) { console.error(e); }
+  // handwriting that can't be worked out (x for ×, O for 0…): the next likeliest reading that can
+  for (const s of src) {
+    const r = res.get(s.key);
+    if (!s.alts || !s.alts.length || !r || !r.error) continue;
+    for (const alt of s.alts) {
+      const was = s.text; s.text = alt;
+      let r2 = null;
+      try { r2 = run(src); } catch (e) { /* not math */ }
+      const a = r2 && r2.get(s.key);
+      if (a && !a.error && (a.answer || a.kind === 'set' || a.kind === 'rel')) { res = r2; break; }
+      s.text = was;
+    }
+  }
+  pushUndo();
+  const plain = window.BoardMath.plain;
+  const said = [], made = [];
+  // handwriting read: remembered on its first stroke, so later lines can use x = 5 or PV = nRT written here
+  for (const s of src) if (s.key[0] === 'h') { s.src.forEach(o => delete o.mread); s.src.slice().sort((a, b) => (a.id < b.id ? -1 : 1))[0].mread = { k: s.key, t: s.text }; }
+  for (const s of src) {
+    const r = res.get(s.key);
+    if (!r) { said.push('Read ' + plain(s.text) + ' — not math I know'); continue; }
+    if (r.error) { said.push('Read ' + plain(s.text) + ' — ' + r.error); continue; }
+    if (r.kind === 'set') { said.push('Noted ' + plain(s.text)); continue; }
+    if (r.kind === 'rel') { said.push('Formula ' + plain(s.text)); continue; }
+    if (!r.answer) continue;
+    const text = (s.bare ? '= ' : '') + r.answer;
+    // asked again: the new answer replaces the old one
+    const old = page().objects.find(o => o.mathAns && o.mathAns.src === s.key && o.text === o.mathAns.text);   // (changed by hand: theirs now)
+    const moved = old && (Math.abs(old.x - old.mathAns.at[0]) > 0.5 || Math.abs(old.y - old.mathAns.at[1]) > 0.5);   // dragged away: stays there
+    const x = moved ? old.x : s.x, y = moved ? old.y : s.cy - s.size * 0.62;
+    if (old) { page().objects = page().objects.filter(o => o !== old); selection.delete(old.id); }
+    const t = { id: uid(), type: 'text', x, y, text, color: MATH_ANS_COLOR, size: s.size * 0.95, rot: 0, hand: true, mathAns: { src: s.key, text, at: [x, y] } };
+    page().objects.push(t); made.push(t);
+    said.push(plain(s.text).replace(/\s*=\s*$/, '') + ' = ' + r.answer + (r.note ? '  (' + r.note + ')' : ''));
+  }
+  touch();
+  toast(said.slice(0, 3).join('  ·  ') + (said.length > 3 ? '  …' : ''), 5000);
+  return made;
+}
+window.BoardMathNotes = { answer: objs => answerMath(objs || selectedObjs()), read: objs => readMathFrom((objs || selectedObjs()).filter(o => o.type === 'stroke'), (objs || selectedObjs()).filter(isMathText)).map(s => s.text) };
 // ---------------------------------------------------------------- atom shells (Bohr diagrams), atoms.js draws them
 function addShells(el, q, x, y, size) {
   const info = window.BoardAtoms.shells(el, q);
@@ -2626,6 +2578,7 @@ function openCanvasMenu(cx, cy) {
   else if (one && one.type === 'atom') items.push(...atomItems(one), '-');
   else if (one && one.type === 'text') items.push(...textItems(one), ...(addons.chem ? [{ label: 'Make molecule', fn: () => textToMolecules(one) }] : []), '-');
   const inkSel = selectedObjs().filter(o => o.type === 'stroke');
+  if (addons.math && selectedObjs().some(o => o.type === 'stroke' || isMathText(o))) items.push({ label: '= Answer the math', fn: () => answerMath(selectedObjs()) });
   if (inkSel.length && inkOn()) items.push({ label: 'Handwriting → text', fn: () => inkToText(inkSel) }, { label: 'Train my handwriting…', fn: openTraining }, '-');
   if (has) items.push(
     { label: 'Duplicate', fn: () => duplicateSelection(false) },
@@ -2861,7 +2814,7 @@ $('#bgBtn').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- pages
 let thumbTimer = 0;
-function touch() { pruneJoints(); requestRender(); scheduleMath(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
+function touch() { pruneJoints(); requestRender(); clearTimeout(thumbTimer); thumbTimer = setTimeout(updateCurrentThumb, 250); if (!titTimer) try { titInfo(); } catch { /* starting up */ } }
 function updateCurrentThumb() { const cv = $('#pages').children[current]?.querySelector('canvas'); if (cv) drawThumb(page(), cv); }
 function drawThumb(p, cv) {
   const c = cv.getContext('2d'), w = cv.width, h = cv.height;
@@ -4091,6 +4044,7 @@ function setLabSub(v) {
 $$('#labSwitch [data-lab]').forEach(b => b.addEventListener('click', () => setLabSub(b.dataset.lab)));
 setLabSub('mol');
 $('#molMore').addEventListener('click', () => { setCubeTab('lab'); setLabSub('mol'); openCube(); });
+$('#selAns').addEventListener('click', () => answerMath(selectedObjs()));
 $('#selCtx').addEventListener('click', e => {
   const strokes = selectedObjs().filter(o => o.type === 'stroke');
   if (strokes.length && strokes.length === selection.size) { inkToText(strokes); return; }
@@ -4275,6 +4229,7 @@ const toolAllowed = t => !ADDON_TOOLS[t] || addons[ADDON_TOOLS[t]];
 function applyAddons() {
   for (const a of ADDONS) document.body.classList.toggle('addon-' + a.id, !!addons[a.id]);
   buildAddonRows();
+  try { selectionChanged(); } catch { /* starting up */ }
 }
 function buildAddonRows() {
   const box = $('#addonRows');
@@ -4316,7 +4271,7 @@ function setAddon(id, on) {
   if (tvMode) placeCube();
   savePrefs();
   const a = ADDONS.find(x => x.id === id);
-  toast(a.name + (on ? ' is on' + (id === 'chemplus' ? ': new calculator tabs, and hold an equation → Watch the atoms move' : id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : ': hold your writing → To text') : ' is off'), 3500);
+  toast(a.name + (on ? ' is on' + (id === 'chemplus' ? ': new calculator tabs, and hold an equation → Watch the atoms move' : id === 'chem' ? ': Lab stamps and Molecules are in the tools' : id === 'phys' ? ': the pendulum button in the tools' : id === 'math' ? ': write math, select it → = Answer' : ': hold your writing → To text') : ' is off'), 3500);
 }
 function openAddons() {
   hideMenus();
