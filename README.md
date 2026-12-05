@@ -4,10 +4,14 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
 
 ## Features
 - Tools: select/move, hand (pan), pen, eraser, line, arrow, rectangle, ellipse, text
-- **Add-ons**: Chemistry, Chem+, Physics, Math notes and Handwriting to text are off until you turn them on, so the board starts simple.
+- **Size** (select a shape → **Size ▾**): choose what the corner handles do — **Keep shape** (it grows and shrinks as it is)
+  or **Stretch** (pull it any way, so an oval can become a circle; Shift swaps the two). With **click to a circle or square**
+  on, a shape that is nearly round or square while you stretch or draw it becomes exactly round or square. Type the width
+  and height (px, or m when Physics is on; in Keep shape the other side follows), or tap **Make circle** / **Make square**.
+- **Add-ons**: Chemistry, Chem+, Physics, Physics+, Math notes and Handwriting to text are off until you turn them on, so the board starts simple.
   Press **Add-ons** in the top bar (in TV mode: the puzzle-piece tab in the cube, or hold the board → **Add-ons…**) and
   flip the switches. Turning one on adds its buttons: Chemistry adds the Lab stamps and Molecules tools (and the Lab tab
-  in TV mode) and the chemistry calculator; Chem+ (it turns Chemistry on too) adds the atom viewer and four calculator tabs; Physics adds the pendulum button among the tools; Math notes adds **= Answer** for
+  in TV mode) and the chemistry calculator; Chem+ (it turns Chemistry on too) adds the atom viewer and four calculator tabs; Physics adds the pendulum button among the tools; Physics+ (it turns Physics on too) adds exact numbers to the physics panel; Math notes adds **= Answer** for
   written math and the **Math** text style; Handwriting adds
   **To text** and **Train my handwriting…**. Turning one off only hides its buttons and keys: things already on the board
   keep working, and opening a board that uses an add-on that is off says where to turn it on. The choice is remembered.
@@ -169,6 +173,18 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   - **Ready-made set-ups**, from basic to advanced: falling & bouncing, heavy vs light, ramp & friction, projectile,
     collisions & momentum, dominoes, knock down the tower, pendulums, spring & mass, Newton's cradle, seesaw (lever),
     car with motors, rope bridge, double pendulum, balloon on a string. Each opens on a new page with a short "try this".
+  - **Physics+** (turn on **Physics+** in Add-ons): exact numbers in the physics panel (Settings). Angles are like in maths:
+    0° points right, 90° up, 180° left, 270° down, anything from 0° to 359.9°.
+    - Select a thing: its **position** (x and height in m), how far it is **turned** (°), its **size** in m, its **mass** in kg
+      (instead of working it out from size × material; the weight W = m·g is shown), a **starting speed** (m/s at an angle),
+      a **starting spin** (°/s) and a **steady push** (N at an angle — like a rocket, wind or a hand; tick *Turns with it* for a
+      thruster that turns with the thing). The push and the starting speed are drawn as arrows with their numbers.
+    - **Gravity** any strength (m/s²) and any way (°), even while it runs: 270° is normal, 0° pulls everything to the right.
+    - **Hinges, welds and motors** snap to the exact middle of a ball, box or drawn shape when you tap near it (a ring shows
+      where), and the exact spot can be typed as x and y from the middle (m), or put back with **Put it in the exact middle**.
+    - **Motors:** speed in rad/s or rpm (+ turns clockwise, − anticlockwise), a **max torque** in N·m (empty = as strong as
+      needed), and **Starts after** (s) — it turns freely until then. Springs and ropes take a length in m.
+    - More graphs: **angle** (angle turned and ω), **x & y** (position) and **vx & vy** (velocity, up is +).
   - Scale: 1 m = 50 px of board. The engine (physics.js) is a small impulse solver with friction, bounce, soft joints and
     stable stacking.
 - **TV mode** (for touch-screen TVs): the toolbar, colors, pages and file buttons all fold into one small cube.

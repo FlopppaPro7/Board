@@ -248,6 +248,13 @@ input[type=range] { width: 100%; height: var(--btn); margin: 0; accent-color: va
 button, select, input { touch-action: manipulation; }
 
 /* ---------- chemistry add-on ---------- */
+#sizePop { width: 290px; }
+#sizePop [hidden] { display: none; }
+#sizePop .btn.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+.sizeRow { display: flex; align-items: center; gap: 5px; }
+.sizeRow input { width: 72px; height: var(--btn); font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--ui); padding: 0 6px; }
+.sizeRow select { height: var(--btn); font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--ui); }
+.checkRow { display: flex; align-items: center; gap: 6px; }
 .label.tiny, .tiny { font-size: 0.85em; color: var(--muted); }
 #stampGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
 .stampBtn {
@@ -453,7 +460,11 @@ body.tv #physbar .btn, body.tv #physbar select { height: 46px; min-width: 46px; 
 body.tv #physbar { bottom: 16px; font-size: 16px; }
 
 /* ---------- add-ons ---------- */
-body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"], body:not(.addon-chemplus) [data-addon="chemplus"], body:not(.addon-math) [data-addon="math"] { display: none !important; }
+body:not(.addon-chem) [data-addon="chem"], body:not(.addon-phys) [data-addon="phys"], body:not(.addon-ink) [data-addon="ink"], body:not(.addon-chemplus) [data-addon="chemplus"], body:not(.addon-math) [data-addon="math"], body:not(.addon-physplus) [data-addon="physplus"] { display: none !important; }
+.label.pplus b { color: #c2255c; font-size: 0.85em; }
+#physSel .sizeRow { flex-wrap: wrap; }
+#physSel .sizeRow input, #physPop .sizeRow input { height: 30px; font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--ui); padding: 0 6px; }
+#physSel select { height: 30px; }
 /* Chem+ */
 .cpTabs { align-items: center; }
 .cpTag { font-size: 0.72em; font-weight: 700; color: #7048e8; background: #f3f0ff; border: 1px solid #d0bfff; border-radius: 5px; padding: 1px 5px; }
