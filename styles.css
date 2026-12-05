@@ -250,7 +250,7 @@ button, select, input { touch-action: manipulation; }
 /* ---------- chemistry add-on ---------- */
 #sizePop { width: 290px; }
 #sizePop [hidden] { display: none; }
-#sizePop .btn.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+#bgPop .gridSeg .btn.on, #sizePop .btn.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 .sizeRow { display: flex; align-items: center; gap: 5px; }
 .sizeRow input { width: 72px; height: var(--btn); font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--ui); padding: 0 6px; }
 .sizeRow select { height: var(--btn); font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--ui); }

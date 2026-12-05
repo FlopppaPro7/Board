@@ -8,6 +8,10 @@ A simple infinite whiteboard that runs in the browser. Plain HTML/CSS/JS, no bui
   or **Stretch** (pull it any way, so an oval can become a circle; Shift swaps the two). With **click to a circle or square**
   on, a shape that is nearly round or square while you stretch or draw it becomes exactly round or square. Type the width
   and height (px, or m when Physics is on; in Keep shape the other side follows), or tap **Make circle** / **Make square**.
+- **Snap to grid** (in **Background** or **Size ▾**): **1**, **0.5**, **0.25** or **0.1** of a grid square (1 square = 1 m =
+  50 px, the physics scale). Shapes, lines and arrows start and end on the grid as you draw, moved things land with their
+  top-left corner on it, and resizing goes in whole steps (Stretch snaps width and height, Keep shape snaps the longer side).
+  The grid shows faintly while you drag (whole squares darker); background dots and lines sit on it. Hold Alt to drag freely.
 - **Add-ons**: Chemistry, Chem+, Physics, Physics+, Math notes and Handwriting to text are off until you turn them on, so the board starts simple.
   Press **Add-ons** in the top bar (in TV mode: the puzzle-piece tab in the cube, or hold the board → **Add-ons…**) and
   flip the switches. Turning one on adds its buttons: Chemistry adds the Lab stamps and Molecules tools (and the Lab tab
