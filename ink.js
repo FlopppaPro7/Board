@@ -699,12 +699,36 @@ function recognizeMath(strokes) {
     .map(i => ({ ...i, box: boxOfPts([].concat(...i.segs)) }));
   if (!items.length) return [];
   const H = charHeight(items);
-  const top = structure(items, H);   // fractions and roots become one tall item each
+  // tall ( ) around a fraction: one bracket each, kept out of fractions and away from what is beside them
+  // (only one that spans a fraction beside it: otherwise it is an ordinary character)
+  let top = null;
+  const cand = items.filter(i => (i.brk = tallBracket(i, H)));
+  if (cand.length) {
+    const fr = structure(items.filter(i => !i.brk), H).filter(i => i.comp === 'frac');
+    const keep = cand.filter(c => fr.some(f => Math.min(c.box.y1, f.box.y1) - Math.max(c.box.y0, f.box.y0) > f.box.h * 0.7 &&
+      Math.max(f.box.x0 - c.box.x1, c.box.x0 - f.box.x1) < H * 1.5));
+    for (const c of cand) if (!keep.includes(c)) c.brk = null;
+    if (keep.length) top = structure(items.filter(i => !i.brk), H).concat(keep);
+  }
+  if (!top) top = structure(items, H);   // fractions and roots become one tall item each
   return mathLines(top, H).map(lineItems => readMathLine(lineItems, H)).filter(Boolean);
+}
+function tallBracket(it, H) {
+  const b = it.box;
+  if (it.segs.length !== 1 || b.h < H * 1.5 || b.w > b.h * 0.45 || b.w < b.h * 0.06) return null;
+  const pts = it.segs[0], a = pts[0], z = pts[pts.length - 1];
+  if (Math.abs(a[1] - z[1]) < b.h * 0.7) return null;   // ends at the top and the bottom
+  const dir = Math.sign(z[1] - a[1]);   // and goes steadily from one to the other
+  let back = 0; for (let k = 1; k < pts.length; k++) back += Math.max(0, -(pts[k][1] - pts[k - 1][1]) * dir);
+  if (back > b.h * 0.1) return null;
+  const midY = (b.y0 + b.y1) / 2;
+  let m = pts[0]; for (const p of pts) if (Math.abs(p[1] - midY) < Math.abs(m[1] - midY)) m = p;
+  const bulge = m[0] - (a[0] + z[0]) / 2;   // the middle bows out to the left: (
+  return bulge < -b.w * 0.3 ? '(' : bulge > b.w * 0.3 ? ')' : null;
 }
 /** lines of math: rows of writing that overlap up and down (powers sit half above the line) */
 function mathLines(items, H) {
-  const core = i => (i.comp === 'frac' ? [i.box.cy - H * 0.4, i.box.cy + H * 0.4] : [Math.min(i.box.y0, i.box.cy - H * 0.15), Math.max(i.box.y1, i.box.cy + H * 0.15)]);
+  const core = i => (i.comp === 'frac' || i.brk ? [i.box.cy - H * 0.4, i.box.cy + H * 0.4] : [Math.min(i.box.y0, i.box.cy - H * 0.15), Math.max(i.box.y1, i.box.cy + H * 0.15)]);
   const rows = [];
   for (const it of [...items].sort((a, b) => core(a)[0] - core(b)[0])) {
     const [a0, a1] = core(it);
@@ -790,7 +814,7 @@ function readMathSub(items, H) {   // a numerator, denominator or what is under 
 /** one line of math: characters, raised powers, small lowered subscripts, then the best reading */
 function readMathLine(lineItems, H) {
   if (!lineItems.length) return null;
-  const plain = lineItems.filter(i => !i.comp), comps = lineItems.filter(i => i.comp);
+  const plain = lineItems.filter(i => !i.comp && !i.brk), comps = lineItems.filter(i => i.comp), brks = lineItems.filter(i => i.brk);
   const g0 = splitChars(plain, H);
   const tallG = g0.filter(g => g.box.h > g.box.w * 0.6).map(g => g.box.h).sort((a, b) => b - a);
   // the height of a capital or digit (lines of units are mostly small letters, so not the median);
@@ -799,20 +823,21 @@ function readMathLine(lineItems, H) {
   const alt = tallG[Math.floor(tallG.length * 0.25)];
   if (alt && alt < tries[0] * 0.85) tries.push(alt);
   let best = null;
-  for (const ref of tries) { const r = readMathAt(plain, comps, ref); if (r && (!best || r.cost < best.cost)) best = r; }
+  for (const ref of tries) { const r = readMathAt(plain, comps, ref, brks); if (r && (!best || r.cost < best.cost)) best = r; }
   return best;
 }
-function readMathAt(plain, comps, ref) {
-  const groups = splitChars(plain, ref).concat(comps.map(c => ({ items: [c], box: c.box, comp: c })));
+function readMathAt(plain, comps, ref, brks = []) {
+  const groups = splitChars(plain, ref).concat(comps.map(c => ({ items: [c], box: c.box, comp: c })), brks.map(i => ({ items: [i], box: i.box, brk: i.brk })));
   groups.sort((a, b) => a.box.x0 - b.box.x0);
   // the base line: the bottom of the ordinary characters; the middle of a capital above it
-  let ordinary = groups.filter(g => !g.comp && g.box.h >= ref * 0.7 && !isFlat(g.box, ref));
-  if (!ordinary.length) ordinary = groups.filter(g => !g.comp && g.box.h >= ref * 0.45 && !isFlat(g.box, ref));
+  let ordinary = groups.filter(g => !g.comp && !g.brk && g.box.h >= ref * 0.7 && !isFlat(g.box, ref));
+  if (!ordinary.length) ordinary = groups.filter(g => !g.comp && !g.brk && g.box.h >= ref * 0.45 && !isFlat(g.box, ref));
   const base = ordinary.length ? median(ordinary.map(g => g.box.y1)) : median(groups.map(g => g.box.cy)) + ref / 2;
   const mid = base - ref / 2;
   const encode = (g, k, k2) => {
     const b = g.box;
     if (g.comp) return { cands: [{ ch: g.comp.text, cost: 0 }], comp: true, leaves: g.comp.leaves || [], pos: 0, box: b };
+    if (g.brk) return { cands: [{ ch: g.brk, cost: 0 }], pos: 0, posOp: 0, box: b };
     const strokes = [].concat(...g.items.map(i => i.segs));
     const rel = b.h / ref;
     let pos = 0;
@@ -868,7 +893,7 @@ function readMathAt(plain, comps, ref) {
     if (e && i > 0) e.sp = groups[i].box.x0 - groups[i - 1].box.x1 > ref * 0.4;
     else {
       const gs = groups.slice(i, i + n);
-      if (!gs.some(g => g.comp)) {
+      if (!gs.some(g => g.comp || g.brk)) {
         const box = gs.reduce((x, g) => union(x, g.box), gs[0].box);
         let gap = 0; for (let j = 1; j < n; j++) gap = Math.max(gap, gs[j].box.x0 - gs[j - 1].box.x1);
         if (gap < ref * 0.25 && box.w < ref * 1.3) {
@@ -940,10 +965,11 @@ function mathStep(b, sl, c) {
   else if (kind === 'close') { if (depth <= 0) cost += 2; else depth--; if (M_OP.has(last) || last === 'open') cost += 1; t += ')'; last = 'close'; }
   else if (kind === 'bang') { if (!['dig', 'close', 'let'].includes(last)) cost += 1.5; t += '!'; last = 'bang'; }
   else if (kind === 'root') { t += '√'; last = 'open'; }
-  else if (kind === 'dig') { if (last === 'q') cost += 1; if (ch === '0' && pos === 0 && /[A-Z]$/.test(t)) cost += 0.3; if (last === 'let' && LOOKALIKE.has(b.text.slice(-1))) cost += 0.4; if (last === 'let' && /\d[xX]$/.test(b.text)) cost += 0.5; t += ch; last = 'dig'; }
+  else if (kind === 'dig') { if (last === 'q') cost += 1; if (ch === '0' && pos === 0 && /[A-Z]$/.test(t)) cost += 0.3; if (last === 'let' && LOOKALIKE.has(b.text.slice(-1))) cost += 0.4; if (last === 'let' && /\d[xX]$/.test(b.text)) cost += 1; if (last === 'let' && /(^|[^A-Za-z])[lIOoSsZzgqBbG][xX]$/.test(b.text)) cost += 0.8; t += ch; last = 'dig'; }
   else if (kind === 'let') {
     if (last === 'q') cost += 1; if (last === 'dot') cost += 1;
     if (LOOKALIKE.has(ch) && (last === 'dig' || last === 'dot' || (last === '=' && !b.word))) cost += 0.4;
+    if (LOOKALIKE.has(ch) && /\d[xX]$/.test(b.text)) cost += 0.8;   // 2xS: 2 × 5
     word += ch; t += ch; last = 'let';
   }
   else { if (last === 'dig' || last === 'let') cost += 0.2; t += ch; last = 'close'; }   // a fraction or root, read already
